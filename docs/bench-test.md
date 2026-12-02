@@ -18,8 +18,10 @@ version, part numbers, pinout, measured voltages, timestamps and pass/fail resul
 - [ ] Disconnect UART while driving; require stop at 1000 ms peer timeout plus one loop cycle. Heartbeats alone must not keep manual driving alive.
 - [ ] Emergency stop during every autonomous phase and under browser polling/UART traffic. It must latch, reset must not move, reconnect must not move.
 - [ ] Trigger a hazard using a safe sensor test/simulation method, never intentionally create a toxic or flammable atmosphere. Verify immediate stop before filtered clearing.
-- [ ] In a short clear mock tunnel, test Inspect -> Ventilate -> Finished with retreat disabled.
-- [ ] Only after confirming clear rear path, enable retreat and verify 5 s ventilation -> 2 s reverse -> stopped. This is timed motion, not accurate return-to-origin.
+- [ ] In a short straight clear mock tunnel, with retreat disabled, verify Inspect (default 5 s) -> Turnaround (default 0.5 s) -> Finished, stopped and disarmed.
+- [ ] Only after confirming clear rear path, enable retreat and verify Inspect -> Turnaround -> Retreat (same elapsed time as entry) -> Finished. Forward/reverse throttle is 20%; measure actual travel and stop distance. This is timed motion, not accurate return-to-origin.
+- [ ] Trigger a safe simulated hazard early in entry; verify immediate stop, 5 s ventilation, then reverse only for the shortened elapsed entry time. If no entry movement occurred, verify no reverse pulse.
+- [ ] Repeat Start inspection during every phase; confirm it cannot restart/extend the trip. Test the configured inspection_ms and turnaround_ms values, with steering centered throughout.
 - [ ] Inject tilt, low voltage, sensor fault and peer loss during ventilation/retreat; confirm no reverse movement on fault.
 - [ ] Check watchdog reset and physical motor-power switch independently of software.
 - [ ] Run all tests again after changing configuration or drivers.

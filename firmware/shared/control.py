@@ -6,8 +6,16 @@ def elapsed(now,then):return (now-then)%PERIOD
 def number(value,low,high):
     return type(value) in (int,float) and value==value and low<=value<=high
 
+def validate_mission(allow_retreat,inspection_ms,turnaround_ms):
+    if type(allow_retreat) is not bool:raise ValueError('allow_clear_path_retreat must be boolean')
+    for name,value,lo,hi in (('inspection_ms',inspection_ms,1,120000),('turnaround_ms',turnaround_ms,100,10000)):
+        if type(value) is not int or not lo<=value<=hi:raise ValueError('invalid '+name)
+
 class Motion:
-    def __init__(self,allow_retreat=False):
+    def __init__(self,allow_retreat=False,inspection_ms=5000,turnaround_ms=500):
+        validate_mission(allow_retreat,inspection_ms,turnaround_ms)
+        self.inspection_ms=inspection_ms;self.turnaround_ms=turnaround_ms
+        self.entry_at=None;self.return_ms=0
         self.allow_retreat=allow_retreat;self.armed=False;self.latched=False
         self.throttle=0;self.steering=0;self.phase='idle';self.reason='startup'
         self.last_peer=None;self.last_drive=None;self.phase_at=0;self.inputs={};self.manual=(0,0)
@@ -25,6 +33,7 @@ class Motion:
         return None
     def halt(self,reason,phase='idle'):
         self.throttle=0;self.steering=0;self.manual=(0,0);self.armed=False;self.phase=phase;self.reason=reason;self.last_drive=None
+        self.entry_at=None;self.return_ms=0
     def command(self,now,action,payload):
         if action=='stop':self.latched=True;self.halt('emergency stop');return True
         if action=='reset':
@@ -41,14 +50,18 @@ class Motion:
             if not number(t,-.5,.5) or not number(s,-1,1):self.halt('invalid drive');return False
             self.manual=(t,s);self.last_drive=now;return True
         if action=='inspect':
-            if not self.armed or self.fault(now):return False
+            if not self.armed or self.phase!='manual' or self.fault(now):return False
+            self.throttle=0;self.steering=0;self.manual=(0,0);self.last_drive=None
+            self.entry_at=None;self.return_ms=0
             self.phase='inspect';self.phase_at=now;self.reason='autonomous inspection';return True
         return False
     def update(self,now,inputs):
         self.inputs=inputs
         if self.latched:self.halt('emergency stop');return
-        mission=self.phase in ('inspect','ventilate','retreat')
-        fatal=self.fault(now,allow_hazard=mission)
+        mission=self.phase in ('inspect','turnaround','ventilate','retreat')
+        # A completed, disarmed mission remains visible during residual gas alarms.
+        # command('arm') still requires normal inputs through fault(now).
+        fatal=self.fault(now,allow_hazard=mission or self.phase=='finished')
         if fatal:self.halt(fatal);return
         if not self.armed:self.throttle=0;return
         if self.phase=='manual':
@@ -57,19 +70,32 @@ class Motion:
             self.throttle,self.steering=self.manual
         elif self.phase=='inspect':
             if inputs['distance_cm']<25:self.halt('obstacle');return
+            travelled=0 if self.entry_at is None else min(elapsed(now,self.entry_at),self.inspection_ms)
             if inputs['hazard']!='normal':
+                self.return_ms=travelled
                 self.phase='ventilate';self.phase_at=now;self.throttle=0;self.reason='hazard detected'
-            else:self.throttle=.22;self.steering=0
-        elif self.phase=='ventilate':
-            self.throttle=0
-            if elapsed(now,self.phase_at)>=5000:
-                if self.allow_retreat:self.phase='retreat';self.phase_at=now;self.throttle=-.2;self.reason='timed retreat'
-                else:self.halt('retreat path not enabled','finished')
+            elif travelled>=self.inspection_ms:
+                self.return_ms=travelled
+                self.phase='turnaround';self.phase_at=now;self.throttle=0;self.reason='entry time reached'
+            else:
+                if self.entry_at is None:self.entry_at=now
+                self.throttle=.2
+            self.steering=0
+        elif self.phase in ('turnaround','ventilate'):
+            self.throttle=0;self.steering=0
+            if inputs['distance_cm']<25:self.halt('obstacle');return
+            if self.phase=='turnaround' and inputs['hazard']!='normal':
+                self.phase='ventilate';self.phase_at=now;self.reason='hazard detected'
+            pause=5000 if self.phase=='ventilate' else self.turnaround_ms
+            if elapsed(now,self.phase_at)>=pause:
+                if not self.allow_retreat:self.halt('retreat path not enabled','finished')
+                elif self.return_ms==0:self.halt('no entry travel','finished')
+                else:self.phase='retreat';self.phase_at=now;self.throttle=-.2;self.reason='timed reverse exit'
         elif self.phase=='retreat':
-            self.throttle=-.2
-            if elapsed(now,self.phase_at)>=2000:self.halt('inspection complete','finished')
+            self.throttle=-.2;self.steering=0
+            if elapsed(now,self.phase_at)>=self.return_ms:self.halt('inspection complete','finished')
     def snapshot(self):
-        return dict(armed=self.armed,latched=self.latched,throttle=self.throttle,steering=self.steering,phase=self.phase,reason=self.reason)
+        return dict(armed=self.armed,latched=self.latched,throttle=self.throttle,steering=self.steering,phase=self.phase,reason=self.reason,retreat_enabled=self.allow_retreat)
 
 class Hazard:
     def __init__(self,warmup_ms=60000,gas_warning=30000,gas_danger=45000,temp_warning=35,temp_danger=45):

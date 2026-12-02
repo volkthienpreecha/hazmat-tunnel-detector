@@ -16,17 +16,29 @@ Open [the local dashboard](http://127.0.0.1:8080). Enter operator token
 buttons or use arrow/WASD keys to drive. Release to stop. **Emergency stop** or
 Escape latches a stop; **Reset stop**, then rearm, to continue.
 
-For an autonomous demo, arm and choose **Start inspection**. Change the simulation
-scenario to Gas hazard: the rover stops and the fan runs. Default behavior stays
-stopped. To demonstrate the full timed retreat sequence, start the simulator with:
+For an autonomous demo, arm and choose **Start inspection**. The rover drives
+straight at 20% throttle for five seconds, then pauses for half a second.
+Default behavior finishes stopped. To demonstrate the reverse exit as well,
+start the simulator with:
 
 ```sh
 python3 -m simulator.server --allow-retreat
 ```
 
-Then hazard response is 5 seconds ventilating followed by 2 seconds reversing.
+With reverse enabled it reverses at 20% throttle for the elapsed entry time,
+then stops and disarms. Select Gas hazard during entry to stop early and run
+the fan: it waits five seconds for ventilation before the shortened reverse.
 This is not mapping or guaranteed return to the starting point. Real retreat
 requires an explicitly confirmed clear rear path; there is no rear range sensor.
+
+On the motion board, `inspection_ms` (default 5000, range 1..120000) and
+`turnaround_ms` (default 500, range 100..10000) are integer milliseconds in
+`config.local.json`. Reverse requires `allow_clear_path_retreat: true` there.
+Start only after positioning the rover at the entrance of a straight clear mock
+tunnel. Match the duration to that setup; software does not detect the entrance
+or tunnel end. Obstacles, invalid sensors, tilt/power faults, emergency stop and
+loss of board-to-board telemetry stop and disarm the trip. Repeated Start
+inspection commands cannot extend an active trip.
 
 ## Architecture
 

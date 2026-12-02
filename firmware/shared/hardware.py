@@ -1,13 +1,14 @@
 """Explicit hardware adapters. Importing this module does not touch GPIO."""
 import math
 import struct
-from .control import number
+from .control import number,validate_mission
 MOTION_PINS=('uart_tx','uart_rx','sda','scl','motor_left_pwm','motor_left_a','motor_left_b','motor_right_pwm','motor_right_a','motor_right_b','servo','trig','echo')
 HAZARD_PINS=('uart_tx','uart_rx','gas_adc','temp_adc','fan')
 
 def validate_config(c):
     role=c.get('role')
     if role not in ('motion','hazard'):raise ValueError('role must be motion or hazard')
+    if role=='motion':validate_mission(c.get('allow_clear_path_retreat',False),c.get('inspection_ms',5000),c.get('turnaround_ms',500))
     pins=c.get('pins',{})
     required=MOTION_PINS if role=='motion' else HAZARD_PINS
     if c.get('hardware_confirmed') is not True:raise ValueError('confirm board, pinout and power design first')

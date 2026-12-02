@@ -22,6 +22,19 @@ await page.getByRole('button',{name:'Arm rover',exact:true}).click();
 await page.waitForFunction(()=>document.querySelector('#arm').disabled);
 await page.getByRole('button',{name:'Start inspection',exact:true}).click();
 await page.waitForFunction(()=>document.querySelector('#phase').textContent==='Inspect');
+await page.waitForFunction(()=>document.querySelector('#phase').textContent==='Turnaround');
+assert(Number(await page.locator('#throttle').getAttribute('data-value'))===0,'turnaround must stop');
+const tripState=await (await page.request.get('http://127.0.0.1:8080/api/state')).json();
+if(tripState.retreat_enabled){
+  await page.waitForFunction(()=>document.querySelector('#phase').textContent==='Retreat');
+  assert(Number(await page.locator('#throttle').getAttribute('data-value'))<0,'exit must reverse');
+}
+await page.waitForFunction(()=>document.querySelector('#phase').textContent==='Finished');
+assert(Number(await page.locator('#throttle').getAttribute('data-value'))===0,'finished trip must stop');
+await page.getByRole('button',{name:'Arm rover',exact:true}).click();
+await page.waitForFunction(()=>document.querySelector('#phase').textContent==='Manual');
+await page.getByRole('button',{name:'Start inspection',exact:true}).click();
+await page.waitForFunction(()=>document.querySelector('#phase').textContent==='Inspect');
 await page.getByLabel('Simulation scenario').selectOption('gas');
 await page.waitForFunction(()=>document.querySelector('#phase').textContent==='Ventilate');
 assert((await page.locator('#fan').innerText())==='Running','fan must run on gas hazard');
@@ -44,4 +57,4 @@ await page.screenshot({path:'output/playwright/desktop.png',fullPage:true});
 await page.setViewportSize({width:390,height:844});await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:'output/playwright/mobile.png',fullPage:true});
 assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'mobile horizontal overflow');
 assert(errors.length===0,'browser errors: '+errors.join(','));
-await browser.close();console.log('PASS: autonomous hazard, fan, emergency stop, manual hold/release, desktop/mobile, no browser errors');
+await browser.close();console.log('PASS: bounded normal trip, optional reverse exit, autonomous hazard, fan, emergency stop, manual hold/release, desktop/mobile, no browser errors');

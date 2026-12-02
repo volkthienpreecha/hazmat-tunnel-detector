@@ -2,6 +2,8 @@
   "role": "motion",
   "hardware_confirmed": false,
   "allow_clear_path_retreat": false,
+  "inspection_ms": 5000,
+  "turnaround_ms": 500,
   "temperature_model": "UNCONFIRMED",
   "gas_warmup_ms": 60000,
   "gas_adc_scale": 1,

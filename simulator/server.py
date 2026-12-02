@@ -38,10 +38,10 @@ class SimGateway(Gateway):
         return super().request(path,headers,obj)
 
 class Simulation:
-    def __init__(self,allow_retreat=False):
+    def __init__(self,allow_retreat=False,inspection_ms=5000,turnaround_ms=500):
         a,b=Wire.pair();self.hardware=SimHardware();self.motion_hardware=SimHardware('motion')
         self.gateway=SimGateway(dict(operator_token='demo-token',gas_warmup_ms=0,allow_clear_path_retreat=allow_retreat),self.hardware,Peer(a,'hazard-sim'),simulation=True)
-        self.node=MotionNode(dict(allow_clear_path_retreat=allow_retreat),self.motion_hardware,Peer(b,'motion-sim'));self.motion=self.node.motion;self.gateway.sim=self
+        self.node=MotionNode(dict(allow_clear_path_retreat=allow_retreat,inspection_ms=inspection_ms,turnaround_ms=turnaround_ms),self.motion_hardware,Peer(b,'motion-sim'));self.motion=self.node.motion;self.gateway.sim=self
         for peer in (self.gateway.peer,self.node.peer):peer.send('hello',{});peer.flush()
     def step(self,now):
         self.hardware.now=now;self.motion_hardware.now=now;self.node.step(now);self.gateway.step(now)

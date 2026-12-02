@@ -17,7 +17,10 @@ Restart after exhausting this limit. UART is not an authenticated physical bus.
 
 Hazard-to-motion telemetry includes `hazard` (warming, normal, warning, danger,
 fault). Motion-to-hazard includes distance_cm, tilt_deg, voltage, current_a,
-acceleration_g, gyro_dps and motion state. Ack includes original frame seq,
+acceleration_g, gyro_dps and motion state, including the motion board's validated
+retreat_enabled boolean. The gateway reports reverse capability as unknown
+(null) until fresh motion telemetry supplies it; its own local config is not
+the authority for the motion board. Ack includes original frame seq,
 accepted and motion state. Gateway displays board telemetry, not optimistic
 command results. HTTP command response `queued` is not a board acknowledgment.
 
@@ -32,8 +35,17 @@ Motion command data:
 - drive: throttle -0.5..0.5, steering -1..1, finite numbers, no booleans.
 - arm / inspect / stop / reset: empty object.
 - stop latches; reset requires healthy normal inputs and leaves motion disarmed.
-- inspect requires arming and enters bounded phase logic; it is autonomous and
-  does not require manual command renewal. Peer loss still stops it.
+- inspect requires the armed manual phase; repeats during a trip are rejected.
+  It drives straight at throttle 0.2 for inspection_ms (default 5000), stops in
+  turnaround for turnaround_ms (default 500), then retreats at -0.2 only when a
+  clear path was explicitly enabled. Reverse duration is elapsed entry time,
+  capped at inspection_ms. Timing starts with the first forward output.
+  A warning/danger in inspect or turnaround enters ventilate for 5000 ms before
+  retreat; zero entry time never causes a reverse pulse. Finished disarms.
+  Front obstacles stop inspect/turnaround/ventilate; retreat still requires a
+  valid front measurement, but it cannot detect rear obstacles.
+  Autonomous phases do not require manual command renewal; peer/sensor faults,
+  power/tilt limits and emergency stop still stop and disarm them.
 
 ## Same-origin HTTP API
 

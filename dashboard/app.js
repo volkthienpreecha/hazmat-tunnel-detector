@@ -83,7 +83,7 @@ function render(){
   $('reset').disabled=!token||!live||state.hazard!=='normal';
   document.querySelectorAll('.drive').forEach(b=>b.disabled=!manualReady());
   $('control-status').textContent=!token?'Locked':motion.armed?'Armed':'Disarmed';
-  $('retreat-note').textContent=state.retreat_enabled?'Timed retreat enabled · keep the rear path clear':'Retreat disabled · rover remains stopped after ventilation';
+  $('retreat-note').textContent=state.retreat_enabled===true?'Timed reverse exit enabled · keep the rear path clear':state.retreat_enabled===false?'Reverse exit disabled · rover finishes stopped':'Reverse exit setting unknown · awaiting motion board';
   let notice=sim?'Simulation mode. Values and motion are generated; no hardware is connected.':'Hardware mode. Verify pin assignments and calibration before testing.';
   if(!live)notice='Telemetry stale or disconnected. Motion is inhibited; reconnecting never resumes driving.';
   else if(motion.latched)notice='Emergency stop latched. Clear the fault, reset, then arm again.';

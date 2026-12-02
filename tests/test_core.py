@@ -16,7 +16,8 @@ class CoreTests(unittest.TestCase):
         m=self.motion();m.allow_retreat=True;m.command(0,'inspect',{});m.update(1,inputs());self.assertGreater(m.throttle,0)
         m.heartbeat(100);m.update(100,inputs(hazard='danger'));self.assertEqual(m.phase,'ventilate');self.assertEqual(m.throttle,0)
         m.heartbeat(5100);m.update(5100,inputs(hazard='danger'));self.assertEqual(m.phase,'retreat');self.assertLess(m.throttle,0)
-        m.heartbeat(7100);m.update(7100,inputs(hazard='danger'));self.assertEqual(m.phase,'finished');self.assertEqual(m.throttle,0)
+        m.heartbeat(5198);m.update(5198,inputs(hazard='danger'));self.assertEqual(m.throttle,-.2)
+        m.heartbeat(5199);m.update(5199,inputs(hazard='danger'));self.assertEqual(m.phase,'finished');self.assertEqual(m.throttle,0)
     def test_no_retreat_without_clear_path(self):
         m=self.motion();m.command(0,'inspect',{});m.update(1,inputs(hazard='danger'));m.heartbeat(6000);m.update(6000,inputs(hazard='danger'));self.assertEqual(m.throttle,0);self.assertEqual(m.phase,'finished')
     def test_peer_fault_blocks_retreat(self):

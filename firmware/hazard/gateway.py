@@ -17,7 +17,7 @@ class Gateway:
         self.now=now
         for frame,changed in self.peer.poll(now):
             if changed:
-                self.owner=None;self.motion_at=None;self.motion=dict(self.motion,armed=False,throttle=0,phase='idle',reason='motion board restarted');self.event('Motion board session changed')
+                self.owner=None;self.motion_at=None;self.motion=dict(self.motion,armed=False,throttle=0,phase='idle',reason='motion board restarted',retreat_enabled=None);self.event('Motion board session changed')
             if frame['kind']=='telemetry':
                 data=frame['data'];motion=data.get('motion')
                 if isinstance(motion,dict) and type(motion.get('armed')) is bool and number(motion.get('throttle'),-.5,.5) and number(motion.get('steering'),-1,1):
@@ -57,10 +57,12 @@ class Gateway:
         return {'queued':True,'action':action}
     def state(self):
         age=elapsed(self.now,self.motion_at) if self.motion_at is not None else None
+        retreat=self.motion.get('retreat_enabled')
+        if age is None or age>=1000 or type(retreat) is not bool:retreat=None
         return dict(mode='simulation' if self.simulation else 'hardware',uptime_ms=self.now,peer_age_ms=age,connected=age is not None and age<1000,
                     hazard=self.hazard.level,fan=self.hazard.fan,gas_raw=self.hazard.gas,temperature_c=self.hazard.temp,
                     sensors={k:v for k,v in self.sensors.items() if k!='motion'},motion=self.motion,events=self.events,last_ack=self.last_ack,
-                    retreat_enabled=self.config.get('allow_clear_path_retreat',False),local_age_ms=elapsed(self.now,self.last_sample) if self.last_sample is not None else None)
+                    retreat_enabled=retreat,local_age_ms=elapsed(self.now,self.last_sample) if self.last_sample is not None else None)
     def request(self,path,headers,obj):
         if path=='/api/command':return self.command(self.now,headers,obj.get('action'),obj.get('payload',{}))
         return {'error':'scenario endpoint only available in simulation'}
