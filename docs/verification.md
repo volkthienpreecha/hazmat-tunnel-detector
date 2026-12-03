@@ -1,5 +1,37 @@
 # Software verification record
 
+## 2026-12-02 selected physical hardware adaptation
+
+Base revision: c0ab3676d302f4a6cb3b689c0b06e6b34a434fed. The supplied implementation
+spec is recorded in `docs/superpowers/specs/2026-12-02-final-hardware-spec.md`.
+
+- `python3 -m unittest discover -s tests -q`: 69 passing tests. New hardware
+  fakes exercise L298N direction/PWM, independent inversion, duty limits,
+  nonblocking reversal and rollover, boot/setup/interrupt cleanup, conservative
+  asymmetric servo calibration, fan polarity, reserved GPIO/display/I2C/ADC
+  validation, independent sensor/test imports, gas thresholds/rail faults,
+  configurable safety limits, AP retry/cold-start cleanup and startup failures.
+- The suite includes existing two-node simulator/UART/mission/HTTP and stop
+  regressions. It builds both production and all seven individual bring-up
+  packages, validates correct role/boot contents and credential exclusion, and
+  checks all four profile/role private config generation paths and overwrite
+  refusal. New tests failed before the corresponding implementations/fixes.
+- Python compilation and `git diff --check` pass. Dashboard source/interaction
+  behavior is unchanged; the prior browser acceptance remains relevant. Network
+  API names were checked against official ESP32 MicroPython 1.28 and 1.29 source.
+- The regular/reverse Feather pin maps were checked against official Adafruit
+  guides, schematics and upstream definitions. Both fit the full 13-signal motion
+  arrangement without an expander or removed production sensor. Proposed pins
+  remain physically unconfirmed; fan trigger polarity intentionally stays null.
+
+These are host-side software checks, not measured electrical behavior. No board
+files were erased/flashed, loads energized, battery/regulator ratings established,
+sensor models identified or mechanical endpoints calibrated during this change.
+See `docs/hardware.md` for unresolved facts and `docs/bench-test.md` for the
+physical acceptance sequence. An open analog input can still float to plausible
+values even though exact ADC rails now fault. External enable pull-downs and
+verified power switching remain necessary across reset or controller failure.
+
 ## 2026-12-02 timed entry/exit update
 
 - Baseline GitHub revision: 263fb0f5ceeb3b7c073fbb4237d7e2ab9e822915.

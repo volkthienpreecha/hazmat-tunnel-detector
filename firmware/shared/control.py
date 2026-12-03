@@ -11,9 +11,19 @@ def validate_mission(allow_retreat,inspection_ms,turnaround_ms):
     for name,value,lo,hi in (('inspection_ms',inspection_ms,1,120000),('turnaround_ms',turnaround_ms,100,10000)):
         if type(value) is not int or not lo<=value<=hi:raise ValueError('invalid '+name)
 
+def safety_limits(values=None):
+    defaults=dict(min_voltage=6.4,max_current_a=3,obstacle_cm=25,max_tilt_deg=30)
+    if values is None:return defaults
+    if not isinstance(values,dict) or any(k not in defaults for k in values):raise ValueError('invalid safety settings')
+    limits=dict(defaults);limits.update(values)
+    for name,low,high in (('min_voltage',.1,30),('max_current_a',.01,10),('obstacle_cm',1,600),('max_tilt_deg',1,90)):
+        if not number(limits[name],low,high):raise ValueError('invalid safety '+name)
+    return limits
+
 class Motion:
-    def __init__(self,allow_retreat=False,inspection_ms=5000,turnaround_ms=500):
+    def __init__(self,allow_retreat=False,inspection_ms=5000,turnaround_ms=500,safety=None):
         validate_mission(allow_retreat,inspection_ms,turnaround_ms)
+        self.safety=safety_limits(safety)
         self.inspection_ms=inspection_ms;self.turnaround_ms=turnaround_ms
         self.entry_at=None;self.return_ms=0
         self.allow_retreat=allow_retreat;self.armed=False;self.latched=False
@@ -26,9 +36,9 @@ class Motion:
         if i.get('ready') is not True:return 'sensors not ready'
         for key,lo,hi in [('distance_cm',0,600),('tilt_deg',-180,180),('voltage',0,30),('current_a',-10,10)]:
             if not number(i.get(key),lo,hi):return 'invalid '+key
-        if abs(i['tilt_deg'])>=30:return 'tilt limit'
-        if i['voltage']<6.4 or abs(i['current_a'])>3:return 'power limit'
-        if not allow_hazard and i['distance_cm']<25:return 'obstacle'
+        if abs(i['tilt_deg'])>=self.safety['max_tilt_deg']:return 'tilt limit'
+        if i['voltage']<self.safety['min_voltage'] or abs(i['current_a'])>self.safety['max_current_a']:return 'power limit'
+        if not allow_hazard and i['distance_cm']<self.safety['obstacle_cm']:return 'obstacle'
         if i.get('hazard') not in (('normal','warning','danger') if allow_hazard else ('normal',)):return 'hazard '+str(i.get('hazard'))
         return None
     def halt(self,reason,phase='idle'):
@@ -69,7 +79,7 @@ class Motion:
             if elapsed(now,self.last_drive)>=500:self.halt('command expired');return
             self.throttle,self.steering=self.manual
         elif self.phase=='inspect':
-            if inputs['distance_cm']<25:self.halt('obstacle');return
+            if inputs['distance_cm']<self.safety['obstacle_cm']:self.halt('obstacle');return
             travelled=0 if self.entry_at is None else min(elapsed(now,self.entry_at),self.inspection_ms)
             if inputs['hazard']!='normal':
                 self.return_ms=travelled
@@ -83,7 +93,7 @@ class Motion:
             self.steering=0
         elif self.phase in ('turnaround','ventilate'):
             self.throttle=0;self.steering=0
-            if inputs['distance_cm']<25:self.halt('obstacle');return
+            if inputs['distance_cm']<self.safety['obstacle_cm']:self.halt('obstacle');return
             if self.phase=='turnaround' and inputs['hazard']!='normal':
                 self.phase='ventilate';self.phase_at=now;self.reason='hazard detected'
             pause=5000 if self.phase=='ventilate' else self.turnaround_ms
@@ -99,12 +109,17 @@ class Motion:
 
 class Hazard:
     def __init__(self,warmup_ms=60000,gas_warning=30000,gas_danger=45000,temp_warning=35,temp_danger=45):
+        if not number(warmup_ms,0,86400000):raise ValueError('invalid gas warmup')
+        if not number(gas_warning,1,65534) or not number(gas_danger,1,65534) or gas_warning>=gas_danger:raise ValueError('gas warning must be below danger')
+        if not number(temp_warning,-40,125) or not number(temp_danger,-40,125) or temp_warning>=temp_danger:raise ValueError('invalid temperature thresholds')
         self.warmup_ms=warmup_ms;self.gw=gas_warning;self.gd=gas_danger;self.tw=temp_warning;self.td=temp_danger
         self.level='warming';self.fan=True;self.samples=[];self.clear_at=None;self.started=None;self.gas=None;self.temp=None
     def update(self,now,gas,temp):
         if self.started is None:self.started=now
         self.gas=gas;self.temp=temp
-        if not number(gas,0,65535) or not number(temp,-40,125):
+        # Rail values indicate saturation/short/open possibilities. Floating
+        # disconnected analog inputs can still look plausible; bench bias/checks required.
+        if not number(gas,1,65534) or not number(temp,-40,125):
             self.level='fault';self.fan=True;self.clear_at=None;self.samples=[];return
         if elapsed(now,self.started)<self.warmup_ms:self.level='warming';self.fan=True;return
         self.samples.append(gas)

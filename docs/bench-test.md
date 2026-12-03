@@ -1,30 +1,47 @@
-# Hardware acceptance checklist
+# Physical bench-test checklist
 
-Nothing here has been checked on physical hardware yet. Record board firmware
-version, part numbers, pinout, measured voltages, timestamps and pass/fail results.
+Record each board’s product and PCB markings, MicroPython version, configuration, measured values, test setup, and pass/fail result. The entries below are acceptance checks for the physical build. Keep the wheels raised and the hardware cutoff within reach until the floor test. Use the [hardware worksheet](hardware.md) and [bring-up packaging and upload guide](bringup.md).
 
-- [ ] Inspect common ground, polarity, fuses, regulator ratings and driver pulldowns.
-- [ ] Verify logic inputs remain within 3.3 V limits, including ultrasonic echo and gas output.
-- [ ] Power each Feather from USB alone and confirm safe motor outputs at boot/reset.
-- [ ] Confirm I2C IDs, axes and IMU mounting, actual shunt resistance, zero/current reading against a meter.
-- [ ] Validate ADC voltage against a meter, TMP36 temperature against a reference, gas warmup/calibration per sensor datasheet.
-- [ ] Read raw sensors without motors; disconnect each sensor and document whether that hardware can detect the fault.
-- [ ] Check fan driver, supply and flyback protection, then confirm warming/fault/danger fan behavior.
-- [ ] Verify ST7789 pins, offset, orientation and text. Confirm display writes never starve the safety loop.
-- [ ] Boot boards in both orders; confirm UART recovers, reports freshness, and remains disarmed.
-- [ ] Wheels lifted: test one motor at a time, directions, PWM limits, steering endpoints without binding.
-- [ ] Confirm voltage/current/tilt/obstacle stop thresholds for the actual chassis and battery. Defaults assume a 2S classroom demo.
-- [ ] Hold manual forward, release, cancel touch, blur browser and disconnect Wi-Fi. Measure actual stop latency; require command output to stop within 500 ms of the last valid command plus one control-loop cycle.
-- [ ] Disconnect UART while driving; require stop at 1000 ms peer timeout plus one loop cycle. Heartbeats alone must not keep manual driving alive.
-- [ ] Emergency stop during every autonomous phase and under browser polling/UART traffic. It must latch, reset must not move, reconnect must not move.
-- [ ] Trigger a hazard using a safe sensor test/simulation method, never intentionally create a toxic or flammable atmosphere. Verify immediate stop before filtered clearing.
-- [ ] In a short straight clear mock tunnel, with retreat disabled, verify Inspect (default 5 s) -> Turnaround (default 0.5 s) -> Finished, stopped and disarmed.
-- [ ] Only after confirming clear rear path, enable retreat and verify Inspect -> Turnaround -> Retreat (same elapsed time as entry) -> Finished. Forward/reverse throttle is 20%; measure actual travel and stop distance. This is timed motion, not accurate return-to-origin.
-- [ ] Trigger a safe simulated hazard early in entry; verify immediate stop, 5 s ventilation, then reverse only for the shortened elapsed entry time. If no entry movement occurred, verify no reverse pulse.
-- [ ] Repeat Start inspection during every phase; confirm it cannot restart/extend the trip. Test the configured inspection_ms and turnaround_ms values, with steering centered throughout.
-- [ ] Inject tilt, low voltage, sensor fault and peer loss during ventilation/retreat; confirm no reverse movement on fault.
-- [ ] Check watchdog reset and physical motor-power switch independently of software.
-- [ ] Run all tests again after changing configuration or drivers.
+## 1. Power and wiring before actuation
 
-No real hazardous environment deployment is authorized or validated by these
-checks. Neither the classroom gas sensor nor the fan establishes clearance.
+- [ ] Disconnect pack and host USB while wiring. Identify each Feather and L298N, UBEC and MOSFET module terminals and jumpers. Confirm the cells and holder form a protected, adequately rated 2S pack.
+- [ ] Inspect polarity, fusing, switch, wire and connector ratings, strain relief and common ground. Confirm raw-positive, 5 V-positive and ground lever blocks are separate, and keep actuator current off breadboard rails.
+- [ ] Use a current-limited supply to confirm the UBEC’s 5 V setting and regulation before connecting loads. Keep raw pack voltage off Feather BAT/JST and keep 5 V off GPIO. Disconnect external 5 V from each Feather before attaching host USB unless VBUS isolation is verified.
+- [ ] With motors and servo disconnected, remove ENA and ENB shunts, fit both enable pull-downs, and verify the L298N logic supply and onboard-regulator configuration. Check with a meter or scope that ENA and ENB remain low at power-on, on hard and soft reset, and with the controlling Feather disconnected.
+- [ ] Boot the Motion Feather over USB with its actuator power disconnected. Run `blink` to verify the board and REPL. Confirm that the uploaded `boot.py` leaves Wi-Fi idle.
+
+## 2. Motion Feather alone
+
+- [ ] Identify the TT motors’ rated voltage and confirm the driver supply, peak current and thermal envelope before energizing them. Begin with a current-limited motor supply. Connect the left motor to OUT1/OUT2 and the right to OUT3/OUT4.
+- [ ] Run `motor_test` with wheels raised. Confirm boot and import produce zero motion. Command one motor at a time at low forward and reverse duty in short bursts, then stop both. Record the independent left and right inversion settings.
+- [ ] Verify 1 kHz PWM on ENA/ENB, separate channel duty limits and the configured reversal dead time. Check that enable goes low before direction changes and remains low during the reversal delay. Confirm expiry, stop, interrupt, and setup or command errors leave both enables low.
+- [ ] Run `servo_test` with the linkage disconnected and the servo on the verified 5 V rail. Center by explicit command at 1500 µs and verify 50 Hz. Attach the horn at mechanical center. Test the linkage in small steps within 1400–1600 µs initially, recording clear endpoints and steering orientation. Keep clear of mechanical stops and leave full-range sweeps disabled with the linkage attached.
+- [ ] Connect the Motion sensors one at a time and run `sensor_test` for each. Verify ultrasonic echo level before hookup, then compare measured distance with a ruler. Confirm IMU identity, axes and level orientation. Confirm the INA219 shunt and placement, zero current reading, and voltage and current against a meter under a known load.
+- [ ] Exercise both motor channels and steering on the verified supply with the wheels raised. Check rail sag and controller resets on initial motion and direction changes. If the shared supply browns out, correct the power arrangement and repeat before integrating.
+
+## 3. Hazard Feather alone
+
+- [ ] Boot the Hazard Feather alone and run `blink`. Identify the gas and temperature sensor parts. Verify supply and output voltages and any divider before connecting the ADC inputs.
+- [ ] Run `sensor_test` one sensor at a time. Record gas raw counts and ADC voltage where the firmware supports it at ambient conditions and through the sensor’s specified warmup. Check temperature against a reference. Establish thresholds for the installed gas sensor and divider. Use a simulator or a bounded electrical input approved for the ADC to exercise thresholds. Do not create a toxic, flammable, or oxygen-displacing atmosphere.
+- [ ] Verify the MOSFET trigger side with the fan load isolated. Confirm a 3.3 V signal can select both states and that the trigger cannot drive excess voltage back into the Feather. Connect the fan to the switched 5 V supply with its correct polarity, then use `fan_test` for deliberate off/on commands. Record actual polarity before setting `fan_active_high`. Measure startup and running current, check 5 V regulation, and record fan state with the Feather booting, reset, disconnected, and unpowered. Repeat with actuator power off and then on. A firmware request cannot establish airflow when the fan supply or controller is down.
+- [ ] With the fan and sensors functioning, check response to an unplugged, shorted, or failed sensor using a safe test fixture or simulator where appropriate. Record which analog wiring failures the installed hardware reliably distinguishes. An open analog input can float. Treat a plausible reading on an open input as a detection gap, and retain the production readiness gate.
+
+## 4. UART, access point and production startup
+
+- [ ] Run `uart_test` at 115200 baud. Verify both crossed signal wires and the common ground. Check traffic in both directions, boot in both orders, and verify recovery after resetting each board independently.
+- [ ] Run `wifi_test` on Hazard alone. Record its actual AP address, join it without external network access, and repeat after a soft reset. Check the analog sensors again with the AP active. The Motion Feather should boot and operate without Wi-Fi.
+- [ ] Reinstall the production packages and verified local configs. Keep retreat disabled. With actuator power disconnected first, confirm both production apps start disarmed, show readiness and data freshness correctly, and maintain safe output when a required sensor is absent. Confirm the fan requests off in normal state and on during warmup, warning, danger and sensor fault. Check actual fan operation separately from the reported command.
+- [ ] If the TFT is enabled, check orientation, offset, text, and update timing with the AP and UART active. Confirm the display does not delay safety responses.
+- [ ] With wheels raised and power restored, confirm the battery, current, obstacle, and tilt checks stop motion at their configured thresholds. Check output shutdown on watchdog reset, the independent physical motor-power cutoff, emergency-stop latching, and that all faults require explicit rearming after recovery.
+
+## 5. Production motion and inspection
+
+- [ ] Hold manual forward, then release, cancel touch, blur the browser, and disconnect Wi-Fi in separate trials. Measure output shutdown within 500 ms of the last valid manual command plus one control-loop cycle. Motor coast and stopping distance are separate measurements.
+- [ ] Disconnect UART during drive. Verify output shutdown at the 1000 ms peer timeout plus one loop cycle. Heartbeats alone must not keep the manual command alive. Reset and reconnect each board and verify outputs stay disarmed until explicitly rearmed.
+- [ ] Activate emergency stop during each inspection phase while browser polling and UART are active. Confirm the stop latches. Release, reset, and reconnect without rearming and verify there is no motion.
+- [ ] Trigger a hazard with safe electrical input or simulator injection. Verify immediate motion inhibition and the existing gas filtering and clearing hysteresis. Use simulator injection only with the simulated system. Confirm clearing a hazard does not rearm motion.
+- [ ] In a short, straight, clear mock tunnel, leave retreat disabled. Verify Inspect (default 5 s) → Turnaround (default 0.5 s) → Finished with the rover stopped and disarmed. Repeat Start during each phase to confirm it cannot restart or extend the trip. Check configured `inspection_ms` and `turnaround_ms` and centered steering throughout.
+- [ ] As a separate optional check after verifying a clear rear path, enable retreat and confirm Inspect → Turnaround → Retreat → Finished. Motion uses 20% throttle on the measured-time legs. Record actual travel and stopping distance. An injected hazard during entry must stop immediately and ventilate for 5 s before any permitted reverse. Verify reverse duration is capped at the elapsed entry time, and that a hazard before initial movement produces no reverse pulse.
+- [ ] Inject tilt, low voltage, sensor fault and peer loss during ventilation and retreat. Verify no reverse movement on fault. Restore retreat to disabled after testing and repeat affected checks after changing wiring, configuration, or drivers.
+
+This acceptance test covers a classroom demonstrator in a mock tunnel. Sensor readings and operation of the fan do not establish that air is safe for entry.

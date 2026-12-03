@@ -7,7 +7,7 @@ except ImportError:
 class Gateway:
     def __init__(self,config,hardware,peer,simulation=False):
         self.config=config;self.hardware=hardware;self.peer=peer;self.simulation=simulation
-        self.hazard=Hazard(warmup_ms=config.get('gas_warmup_ms',60000));self.now=0
+        self.hazard=Hazard(warmup_ms=config.get('gas_warmup_ms',60000),gas_warning=config.get('gas_warning_raw',30000),gas_danger=config.get('gas_danger_raw',45000));self.now=0
         self.sensors={};self.motion={'armed':False,'latched':False,'throttle':0,'steering':0,'phase':'idle','reason':'awaiting motion board'}
         self.motion_at=None;self.last_sample=None;self.last_send=None;self.owner=None;self.owner_at=None;self.events=[];self.event_seq=0;self.previous=None;self.last_ack=None;self.command_sequences={}
     def event(self,text):

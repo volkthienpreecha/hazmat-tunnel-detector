@@ -1,0 +1,78 @@
+"""Independent real sensor reads. No machine imports or GPIO activity at import."""
+import math
+import struct
+from .boards import validate_pins, profile
+
+
+def tmp36_c(microvolts): return (microvolts / 1000000 - .5) * 100
+def imu_decode(data): return [v * .000061 for v in struct.unpack('<hhh', data)]
+def power_decode(bus, shunt, ohms):
+    signed = shunt - 65536 if shunt & 32768 else shunt
+    return (bus >> 3) * .004, signed * .00001 / ohms
+
+
+class SensorReader:
+    def __init__(self, c, machine, clock):
+        self.c, self.machine, self.clock = c, machine, clock
+        self.adcs = {}; self.i2c = None; self.imu_ready = False; self.power_ready = False
+        self.trig = None; self.echo = None
+
+    def adc(self, name):
+        validate_pins(self.c, (name,))
+        if name not in self.adcs:
+            adc = self.machine.ADC(self.machine.Pin(self.c['pins'][name]))
+            adc.atten(self.machine.ADC.ATTN_11DB); self.adcs[name] = adc
+        return self.adcs[name]
+
+    def bus(self):
+        if self.i2c is None:
+            validate_pins(self.c, ('sda', 'scl'))
+            power = self.c['pins'].get('i2c_power', profile(self.c)['i2c_power'])
+            if power is not None:
+                if power != profile(self.c)['i2c_power']: raise ValueError('invalid I2C power GPIO')
+                self.machine.Pin(power, self.machine.Pin.OUT, value=1); self.clock.sleep_ms(10)
+            self.i2c = self.machine.I2C(0, sda=self.machine.Pin(self.c['pins']['sda']),
+                scl=self.machine.Pin(self.c['pins']['scl']), freq=100000, timeout=10000)
+        return self.i2c
+
+    def read(self, name):
+        if name == 'gas':
+            adc = self.adc('gas_adc')
+            return dict(gas_raw=adc.read_u16(), gas_uv=adc.read_uv() if hasattr(adc, 'read_uv') else None)
+        if name == 'temperature':
+            if self.c.get('temperature_model') != 'TMP36': raise ValueError('confirm TMP36 sensor before temperature conversion')
+            adc = self.adc('temp_adc')
+            return dict(temperature_c=tmp36_c(adc.read_uv()))
+        if name == 'ultrasonic':
+            if self.trig is None:
+                validate_pins(self.c, ('trig', 'echo'))
+                P = self.machine.Pin
+                self.trig = P(self.c['pins']['trig'], P.OUT, value=0); self.echo = P(self.c['pins']['echo'], P.IN)
+            self.trig.value(0); self.clock.sleep_us(2); self.trig.value(1)
+            self.clock.sleep_us(10); self.trig.value(0)
+            pulse = self.machine.time_pulse_us(self.echo, 1, 20000)
+            return dict(distance_cm=pulse / 58 if pulse >= 0 else None)
+        if name == 'imu':
+            bus = self.bus(); address = self.c.get('imu_address', 0x6a)
+            if not self.imu_ready:
+                if bus.readfrom_mem(address, 0x0f, 1)[0] != 0x6c: raise ValueError('LSM6DSO/DSOX identity mismatch')
+                for register, value in ((0x12, 0x44), (0x10, 0x40), (0x11, 0x40)):
+                    bus.writeto_mem(address, register, bytes([value]))
+                self.imu_ready = True
+            acc = imu_decode(bus.readfrom_mem(address, 0x28, 6))
+            gyro = [v * .00875 for v in struct.unpack('<hhh', bus.readfrom_mem(address, 0x22, 6))]
+            tilt = math.degrees(math.atan2(math.sqrt(acc[0]**2 + acc[1]**2), acc[2]))
+            return dict(acceleration_g=acc, gyro_dps=gyro, tilt_deg=tilt)
+        if name == 'power':
+            bus = self.bus(); address = self.c.get('power_address', 0x40)
+            if not self.power_ready:
+                bus.writeto_mem(address, 0, struct.pack('>H', 0x399f)); self.power_ready = True
+            raw = struct.unpack('>H', bus.readfrom_mem(address, 2, 2))[0]
+            shunt = struct.unpack('>H', bus.readfrom_mem(address, 1, 2))[0]
+            if raw & 1: raise ValueError('INA219 overflow')
+            ohms = self.c.get('shunt_ohms', .1)
+            if not isinstance(ohms, (int, float)) or isinstance(ohms, bool) or not .001 <= ohms <= 10:
+                raise ValueError('invalid shunt resistance')
+            voltage, current = power_decode(raw, shunt, ohms)
+            return dict(voltage=voltage, current_a=current)
+        raise ValueError('select gas, temperature, ultrasonic, imu or power')

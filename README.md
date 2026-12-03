@@ -56,33 +56,46 @@ without a held manual command, but still stops on peer/sensor faults.
 ## Hardware and firmware
 
 Start with [hardware design and wiring](docs/hardware.md), then the
-[bench checklist](docs/bench-test.md). GPIOs are intentionally unset until actual
-components and board pinouts are confirmed. Only the TMP36 analog temperature
+[independent bring-up guide](docs/bringup.md) and [bench checklist](docs/bench-test.md).
+Regular and Reverse TFT Feather templates in `firmware/configs/` contain proposed
+GPIO assignments; the generic example remains unset and all examples remain
+hardware-unconfirmed. Only the TMP36 analog temperature
 conversion is implemented; gas thresholds are raw ADC demo values.
 
 1. Install an appropriate official MicroPython ESP32-S3 image for the exact board.
-2. Create ignored per-board `config.local.json` files from
-   `firmware/config.example.json`; configure parts, pins, credentials and role.
+2. Choose the exact regular/reverse profile and create separate private configs
+   with `tools/configure_board.py`; verify proposed pins against physical wiring.
+   Follow the independent motor/servo tests before integrating the other board.
 3. Package each board filesystem:
 
 ```sh
 python3 tools/package_firmware.py motion /tmp/hazmat-motion
 python3 tools/package_firmware.py hazard /tmp/hazmat-hazard
+python3 tools/package_firmware.py bringup /tmp/hazmat-motor-bench --test motor_test
+python3 tools/configure_board.py motion adafruit_feather_esp32s3_tft /tmp/hazmat-motor-bench/config.local.json
 ```
 
 4. Add that board's `config.local.json` to its package, then upload the **contents**
    to its MicroPython filesystem using your course-approved tool (Thonny or mpremote).
-   `main.py`, `shared/` and, for the hazard board, `gateway.py` and `dashboard/`
+   `boot.py`, `main.py`, `shared/` and, for the hazard board, `gateway.py` and `dashboard/`
    must be at the filesystem root. Reboot with motor power disconnected first.
 5. Connect to the configured Hazmat-Rover AP, open the address printed on serial,
    and enter the configured operator token. No internet is needed.
 
-Hardware support includes explicit PWM motor/servo/fan adapters, analog gas and
+Hardware support includes L298N 1kHz PWM with independent polarity/duty caps and
+nonblocking reversal dead time, MG90S 50Hz calibrated/inverted steering, measured
+fan trigger polarity, analog gas and
 TMP36, LSM6DSO-family registers, INA219 shunt/bus measurement and minimal ST7789
 text output. These have **not been exercised on physical boards**. Exact GPIO,
 ADC voltage accuracy, ultrasonic protocol, display offsets, RF range, watchdog
 and MicroPython API compatibility require bench verification. Do not connect
 motors or a fan to ESP32 GPIO power or breadboard current paths.
+
+The project boot file never connects to Wi-Fi. Back up and replace old course
+startup files first; Hazard alone starts a protected offline AP with bounded
+recovery. [Flashing and restore commands](docs/bringup.md) include both Thonny and
+mpremote. Existing local configs from earlier versions need the new `board`,
+servo limits and fan polarity fields; do not assume they match the new templates.
 
 ## Tests
 

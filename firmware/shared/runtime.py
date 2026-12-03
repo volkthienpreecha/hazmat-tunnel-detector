@@ -40,7 +40,7 @@ def load_config():
 
 class MotionNode:
     def __init__(self,c,hardware,peer):
-        self.motion=Motion(c.get('allow_clear_path_retreat',False),c.get('inspection_ms',5000),c.get('turnaround_ms',500));self.hardware=hardware;self.peer=peer
+        self.motion=Motion(c.get('allow_clear_path_retreat',False),c.get('inspection_ms',5000),c.get('turnaround_ms',500),c.get('safety'));self.hardware=hardware;self.peer=peer
         self.last_sample=None;self.last_send=None;self.sensors={};self.hazard='fault';self.hazard_at=None
     def step(self,now):
         m=self.motion;peer=self.peer
