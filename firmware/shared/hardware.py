@@ -1,5 +1,5 @@
 """Production hardware facade. Constructor failures stop created drive outputs."""
-from .control import number, validate_mission, safety_limits
+from .control import number, validate_mission, safety_limits, gas_thresholds
 from .boards import validate_pins, validate_display, profile
 from .actuators import MotorBank, ServoOutput, FanOutput, validate_actuators
 from .sensors import SensorReader, tmp36_c, imu_decode, power_decode
@@ -33,8 +33,7 @@ def validate_config(c):
     if role == 'hazard':
         if c.get('temperature_model') not in ('TMP36','DS18B20'): raise ValueError('select TMP36 or DS18B20 explicitly')
         if not number(c.get('gas_warmup_ms'),0,86400000) or not number(c.get('gas_adc_scale'),.1,100): raise ValueError('gas warmup and divider scale required')
-        warning, danger = c.get('gas_warning_raw',30000), c.get('gas_danger_raw',45000)
-        if not number(warning,1,65534) or not number(danger,1,65534) or warning >= danger: raise ValueError('gas thresholds must satisfy 0 < warning < danger < 65535')
+        gas_thresholds(c)
 
 class Hardware:
     def __init__(self, c, machine=None, clock=None):

@@ -11,6 +11,22 @@ from firmware.shared.hardware import validate_config, Hardware
 from firmware.shared.sensors import SensorReader
 from firmware.shared.control import Hazard
 from firmware.bringup.motor_test import MotorTest
+from firmware.hazard.gateway import Gateway
+
+
+def crc8(data):
+    crc = 0
+    for byte in data:
+        for bit in range(8):
+            mix = (crc ^ byte) & 1; crc >>= 1
+            if mix: crc ^= 0x8c
+            byte >>= 1
+    return crc
+
+
+def rom(family=0x28):
+    data = bytes([family]) + bytes(6)
+    return data + bytes([crc8(data)])
 
 
 def tb_config():
@@ -21,14 +37,15 @@ def tb_config():
 def ds_config():
     c = config('hazard'); c['temperature_model'] = 'DS18B20'
     c['pins']['temp_onewire'] = c['pins'].pop('temp_adc')
+    c.update(gas_warning_raw=35000, gas_danger_raw=50000)
     return c
 
 
 class FakeDS:
     def __init__(self):
-        self.roms = [bytes([0x28]) + bytes(7)]; self.conversions = 0
+        self.roms = [rom()]; self.conversions = 0
         self.value = 24.5; self.error = None
-    def scan(self): return self.roms
+    def scan(self): return [value for value in self.roms if value[0] in (0x10, 0x22, 0x28)]
     def convert_temp(self):
         if self.error: raise self.error
         self.conversions += 1
@@ -40,7 +57,8 @@ class FakeDS:
 class RevisedDiagramTests(unittest.TestCase):
     def ds_reader(self, now=0):
         driver = FakeDS(); clock = Clock(now); machine = FakeMachine()
-        modules = dict(onewire=types.SimpleNamespace(OneWire=lambda pin: pin),
+        wire = types.SimpleNamespace(scan=lambda: driver.roms, crc8=crc8)
+        modules = dict(onewire=types.SimpleNamespace(OneWire=lambda pin: wire),
                        ds18x20=types.SimpleNamespace(DS18X20=lambda wire: driver))
         context = patch.dict(sys.modules, modules); context.start(); self.addCleanup(context.stop)
         return SensorReader(ds_config(), machine, clock), driver, clock
@@ -119,6 +137,20 @@ class RevisedDiagramTests(unittest.TestCase):
             reader, driver, clock = self.ds_reader(); reader.read('temperature')
             clock.sleep_ms(750); driver.value = value
             with self.subTest(value=value), self.assertRaises(ValueError): reader.read('temperature')
+
+    def test_raw_bus_mixed_family_and_rom_crc_fail_before_broadcast_conversion(self):
+        for values in ([rom(), rom(0x01)], [rom()[:-1]+bytes([rom()[-1] ^ 1])]):
+            reader, driver, clock = self.ds_reader(); driver.roms = values
+            with self.subTest(values=values):
+                with self.assertRaises(ValueError): reader.read('temperature')
+                self.assertEqual(driver.conversions, 0)
+
+    def test_each_missing_physical_gas_threshold_rejected_by_hardware_and_gateway(self):
+        for key in ('gas_warning_raw', 'gas_danger_raw'):
+            c = ds_config(); c['gas_model'] = 'MQ-2'
+            c.update(gas_warning_raw=35000, gas_danger_raw=50000); del c[key]
+            with self.subTest(key=key), self.assertRaises(ValueError): validate_config(c)
+            with self.subTest(key=key), self.assertRaises(ValueError): Gateway(c, None, None)
 
     def test_physical_templates_select_correct_devices_but_require_calibration(self):
         folder = pathlib.Path(__file__).resolve().parents[1] / 'firmware/configs'

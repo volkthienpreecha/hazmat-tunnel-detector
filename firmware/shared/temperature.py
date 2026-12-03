@@ -12,13 +12,16 @@ class DS18B20Reader:
         validate_pins(c, ('temp_onewire',))
         import onewire
         import ds18x20
-        self.driver = ds18x20.DS18X20(onewire.OneWire(machine.Pin(c['pins']['temp_onewire'])))
+        self.bus = onewire.OneWire(machine.Pin(c['pins']['temp_onewire']))
+        self.driver = ds18x20.DS18X20(self.bus)
         self.clock = clock
         self.started = None; self.value = None; self.rom = None
 
-    def start(self, now):
-        roms = self.driver.scan()
-        if len(roms) != 1 or len(roms[0]) != 8 or roms[0][0] != 0x28:
+    def start(self):
+        # DS18X20.scan() filters other families; inspect the raw bus before
+        # convert_temp() broadcasts SKIP_ROM to every attached device.
+        roms = self.bus.scan()
+        if len(roms) != 1 or len(roms[0]) != 8 or roms[0][0] != 0x28 or self.bus.crc8(roms[0]):
             raise ValueError('one DS18B20 probe required on the temperature bus')
         self.rom = roms[0]
         self.driver.convert_temp()
@@ -28,17 +31,17 @@ class DS18B20Reader:
         now = self.clock.ticks_ms()
         try:
             if self.started is None:
-                self.start(now); return None
+                self.start(); return None
             age = elapsed(now, self.started)
             if age > 2000:
-                self.value = None; self.start(now); return None
+                self.value = None; self.start(); return None
             if age < 750: return self.value
             value = self.driver.read_temp(self.rom)  # Built-in driver checks scratchpad CRC.
             # 85C is also the power-up scratchpad value: require inspection,
             # rather than treating a brownout/reconnected probe as a fresh sample.
             if not number(value, -55, 125) or value == 85:
                 raise ValueError('invalid or power-up DS18B20 reading')
-            self.start(now)
+            self.start()
             self.value = value
             return value
         except BaseException:

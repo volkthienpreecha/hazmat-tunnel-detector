@@ -111,7 +111,8 @@ mpremote connect /dev/cu.usbmodem2101 soft-reset repl
 Run the commands for the selected test in the board REPL:
 
 ```python
-# Wheels raised; current-limited motor supply; EN jumpers removed/pulldowns fitted.
+# Wheels raised; regulated/current-limited VM; TB6612 STBY high tie removed.
+# GPIO14 STBY pull-down fitted and verified; one motor per A/B channel.
 from bringup.motor_test import MotorTest
 motor = MotorTest()          # Both outputs remain disabled.
 motor.pulse('left', 0.15, 300)
@@ -151,9 +152,12 @@ fan.off()
 from bringup.sensor_test import SensorTest
 sensor = SensorTest()
 sensor.read('gas')          # gas_raw and gas_uv (ADC-pin voltage, when supported).
+# Run these three lines together (paste as one block into Thonny):
+from time import sleep_ms
 sensor.read('temperature')  # DS18B20 starts conversion; temperature_c is None initially.
-# Wait at least 750ms, then issue the same read again; no loop-blocking delay in firmware.
-sensor.read('temperature')  # Completed conversion; repeat to check updates/faults.
+sleep_ms(800)              # Bench REPL only; production conversion never sleeps here.
+sensor.read('temperature')  # Completed conversion.
+# A gap over 2s restarts conversion; repeat this timed pair after a pause.
 sensor.read('ultrasonic')   # Select only connected sensors for this board.
 sensor.read('imu')
 sensor.read('power')

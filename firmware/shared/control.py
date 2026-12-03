@@ -6,6 +6,14 @@ def elapsed(now,then):return (now-then)%PERIOD
 def number(value,low,high):
     return type(value) in (int,float) and value==value and low<=value<=high
 
+def gas_thresholds(config):
+    physical = config.get('gas_model') == 'MQ-2' or config.get('temperature_model') == 'DS18B20'
+    warning = config.get('gas_warning_raw') if physical else config.get('gas_warning_raw',30000)
+    danger = config.get('gas_danger_raw') if physical else config.get('gas_danger_raw',45000)
+    if not number(warning,1,65534) or not number(danger,1,65534) or warning >= danger:
+        raise ValueError('explicit gas thresholds must satisfy 0 < warning < danger < 65535')
+    return warning, danger
+
 def validate_mission(allow_retreat,inspection_ms,turnaround_ms):
     if type(allow_retreat) is not bool:raise ValueError('allow_clear_path_retreat must be boolean')
     for name,value,lo,hi in (('inspection_ms',inspection_ms,1,120000),('turnaround_ms',turnaround_ms,100,10000)):
