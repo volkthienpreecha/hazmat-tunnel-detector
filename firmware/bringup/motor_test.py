@@ -8,7 +8,9 @@ class MotorTest:
         names = tuple('motor_' + side + '_' + suffix for side in ('left', 'right') for suffix in ('pwm', 'a', 'b'))
         confirm(c, names); self.motors = MotorBank(c, machine)
 
-    def stop(self): self.motors.stop(self.clock.ticks_ms())
+    def stop(self):
+        self.motors.stop(self.clock.ticks_ms())
+        if self.motors.faulted: raise OSError('motor output fault latched; check driver and restart')
 
     def pulse(self, side, throttle=.15, duration_ms=300):
         self.stop()

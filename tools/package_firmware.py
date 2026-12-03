@@ -5,6 +5,19 @@ import pathlib
 import shutil
 
 TESTS = ('blink','motor_test','servo_test','fan_test','sensor_test','uart_test','wifi_test')
+SHARED = ('__init__','protocol','control','boards','actuators','sensors','hardware',
+          'runtime','http','display','wifi','apps')
+BOARDS = ('adafruit_feather_esp32s3_tft','adafruit_feather_esp32s3_reverse_tft')
+
+
+def public_example(path):
+    config = json.loads(path.read_text())
+    if config.get('hardware_confirmed') is not False or config.get('bench_confirmed') is not False:
+        raise ValueError('shipped examples must remain hardware/bench unconfirmed')
+    for key in ('ap_password','operator_token'):
+        if config.get(key) != 'CHANGE-ME':
+            raise ValueError('public example contains non-placeholder credentials: ' + path.name)
+    return config
 
 
 def package(role, output, test=None):
@@ -13,13 +26,22 @@ def package(role, output, test=None):
     if role != 'bringup' and test is not None: raise ValueError('--test is only for bringup')
     root = pathlib.Path(__file__).resolve().parents[1]; dest = pathlib.Path(output).resolve()
     if dest.exists(): raise ValueError('Choose a new output directory, refusing overwrite')
+    config = public_example(root/'firmware/config.example.json')
+    examples = {}
+    for board in BOARDS:
+        for board_role in ('motion','hazard'):
+            name = board+'.'+board_role+'.json'
+            examples[name] = public_example(root/'firmware/configs'/name)
     dest.mkdir(parents=True)
-    shutil.copytree(root/'firmware/shared', dest/'shared', ignore=shutil.ignore_patterns('__pycache__'))
+    (dest/'shared').mkdir()
+    for name in SHARED:
+        shutil.copy(root/'firmware/shared'/(name+'.py'), dest/'shared'/(name+'.py'))
     shutil.copy(root/'firmware/boot.py', dest/'boot.py')
-    config = json.loads((root/'firmware/config.example.json').read_text())
     config['role'] = 'hazard' if role == 'hazard' or test in ('fan_test','wifi_test') else 'motion'
     (dest/'config.example.json').write_text(json.dumps(config, indent=2)+'\n')
-    shutil.copytree(root/'firmware/configs', dest/'configs')
+    (dest/'configs').mkdir()
+    for name, example in examples.items():
+        (dest/'configs'/name).write_text(json.dumps(example, indent=2)+'\n')
     if role == 'bringup':
         (dest/'bringup').mkdir()
         for name in ('__init__','common',test):
@@ -29,7 +51,9 @@ def package(role, output, test=None):
     else:
         shutil.copy(root/'firmware'/role/'main.py', dest/'main.py')
     if role == 'hazard':
-        shutil.copytree(root/'dashboard', dest/'dashboard')
+        (dest/'dashboard').mkdir()
+        for name in ('index.html','style.css','app.js'):
+            shutil.copy(root/'dashboard'/name, dest/'dashboard'/name)
         shutil.copy(root/'firmware/hazard/gateway.py', dest/'gateway.py')
     return dest
 

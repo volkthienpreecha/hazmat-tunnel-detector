@@ -21,7 +21,10 @@ class WLAN:
     def disconnect(self):
         self.network.disconnects += 1
         if self.network.disconnect_error: raise OSError('Wi-Fi not started')
-    def config(self, **kwargs): self.network.settings = kwargs
+    def config(self, **kwargs):
+        if self.network.require_enabled and not self.enabled: raise OSError('AP interface disabled')
+        if self.network.interrupt_config: raise KeyboardInterrupt()
+        self.network.settings = kwargs
     def ifconfig(self): return ('192.168.4.1', '255.255.255.0', '192.168.4.1', '')
 
 
@@ -29,6 +32,7 @@ class Network:
     def __init__(self, failures=0):
         self.failures, self.starts, self.disconnects, self.settings = failures, 0, 0, {}
         self.disconnect_error = False
+        self.require_enabled = False; self.interrupt_config = False
         self.devices = {n: WLAN(n, self) for n in (0, 1)}
         self.WLAN = self.get
     def get(self, kind): return self.devices[kind]
@@ -36,6 +40,37 @@ class Network:
 
 
 class BringupRuntimeTests(unittest.TestCase):
+    def test_ap_constructor_failure_is_retried_and_old_station_is_disabled(self):
+        network = Network(); original = network.WLAN; calls = []
+        network.devices[0].active(True)
+        def construct(kind):
+            if kind == 1:
+                calls.append(kind)
+                if len(calls) == 1: raise OSError('Wi-Fi initialization failure')
+            return original(kind)
+        network.WLAN = construct
+        ap = start_ap(dict(ap_ssid='Hazmat-Test', ap_password='test-password-long'), network, Clock())
+        self.assertTrue(ap.active()); self.assertEqual(len(calls), 2)
+        self.assertFalse(network.devices[0].active())
+
+    def test_ap_supports_enabled_interface_requirement_and_interrupt_cleanup(self):
+        c = dict(ap_ssid='Hazmat-Test', ap_password='test-password-long')
+        network = Network(); network.require_enabled = True
+        ap = start_ap(c, network, Clock())
+        self.assertTrue(ap.active()); self.assertEqual(network.settings['security'], 3)
+        network = Network(); network.require_enabled = True; network.interrupt_config = True
+        with self.assertRaises(KeyboardInterrupt): start_ap(c, network, Clock())
+        self.assertFalse(network.devices[1].active()); self.assertFalse(network.devices[0].active())
+
+    def test_gas_alarm_clear_dwell_survives_saturated_or_invalid_readings(self):
+        h = Hazard(warmup_ms=0)
+        h.update(0, 50000, 20); self.assertEqual(h.level, 'danger')
+        h.update(100, 65535, 20); self.assertEqual(h.level, 'fault')
+        h.update(200, 1000, 20)
+        self.assertNotEqual(h.level, 'normal'); self.assertTrue(h.fan)
+        h.update(3199, 1000, 20); self.assertTrue(h.fan)
+        h.update(3200, 1000, 20); self.assertEqual(h.level, 'normal')
+
     def test_individual_gas_temperature_and_fan_do_not_need_peer_or_imu(self):
         from firmware.bringup.sensor_test import SensorTest
         from firmware.bringup.fan_test import FanTest

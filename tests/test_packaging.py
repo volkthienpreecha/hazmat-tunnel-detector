@@ -1,5 +1,6 @@
 import json
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,35 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class PackagingTests(unittest.TestCase):
+    def fixture_checkout(self, folder):
+        mirror = pathlib.Path(folder) / 'checkout'; mirror.mkdir()
+        shutil.copytree(ROOT / 'firmware', mirror / 'firmware', ignore=shutil.ignore_patterns('__pycache__'))
+        shutil.copytree(ROOT / 'dashboard', mirror / 'dashboard')
+        (mirror / 'tools').mkdir()
+        shutil.copy(ROOT / 'tools/package_firmware.py', mirror / 'tools/package_firmware.py')
+        return mirror
+
+    def test_packages_exclude_ignored_private_and_backup_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            mirror = self.fixture_checkout(temp)
+            for folder in ('firmware/configs','firmware/shared','dashboard'):
+                (mirror / folder / 'config.local.json').write_text('{"operator_token":"PRIVATE-TEST-MARKER"}')
+                (mirror / folder / 'backup.py').write_text('PRIVATE-TEST-MARKER')
+            dest = pathlib.Path(temp) / 'package'
+            result = self.command(mirror / 'tools/package_firmware.py', 'hazard', dest)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for path in dest.rglob('*'):
+                if path.is_file(): self.assertNotIn(b'PRIVATE-TEST-MARKER', path.read_bytes())
+
+    def test_packager_rejects_credentials_in_public_example(self):
+        with tempfile.TemporaryDirectory() as temp:
+            mirror = self.fixture_checkout(temp)
+            path = mirror / 'firmware/config.example.json'
+            c = json.loads(path.read_text()); c['ap_password'] = 'PRIVATE-TEST-MARKER'
+            path.write_text(json.dumps(c))
+            result = self.command(mirror / 'tools/package_firmware.py', 'motion', pathlib.Path(temp) / 'package')
+            self.assertNotEqual(result.returncode, 0)
+
     def command(self, *args):
         return subprocess.run([sys.executable, *map(str, args)], cwd=ROOT, text=True, capture_output=True)
 
@@ -55,6 +85,8 @@ class PackagingTests(unittest.TestCase):
                         self.assertGreaterEqual(len(c['operator_token']), 24)
                         self.assertNotEqual(c['ap_password'], 'CHANGE-ME')
                         self.assertIsNone(c['fan_active_high'])
+                        self.assertIsNone(c['gas_warmup_ms'])
+                        self.assertIsNone(c['gas_adc_scale'])
                     original = path.read_bytes()
                     self.assertNotEqual(self.command('tools/configure_board.py', role, board, path).returncode, 0)
                     self.assertEqual(path.read_bytes(), original)

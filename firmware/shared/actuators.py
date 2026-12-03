@@ -31,21 +31,33 @@ class MotorChannel:
         self.pwm, self.a, self.b = pwm, a, b
         self.inverted, self.limit, self.dead_ms = inverted, limit, dead_ms
         self.sign = 0; self.last_sign = 0; self.off_at = None
+        self.failed = False
 
     def stop(self, now):
-        self.pwm.duty_u16(0)
-        self.a.value(0); self.b.value(0)
         if self.sign: self.off_at = now
         self.sign = 0
+        try: self.pwm.duty_u16(0)
+        except BaseException:
+            self.failed = True
+            # Detach LEDC/stop at idle low: GPIO.value alone does not own a PWM pad.
+            try: self.pwm.deinit()
+            except BaseException: pass
+        # A failed PWM operation must not skip either direction write.
+        for pin in (self.a, self.b):
+            try: pin.value(0)
+            except BaseException: self.failed = True
 
     def request(self, throttle, now):
+        if self.failed: raise OSError('motor channel fault latched; check hardware and restart')
         if not number(throttle, -1, 1):
             self.stop(now); raise ValueError('invalid motor throttle')
         duty = min(abs(throttle), self.limit)
         sign = (1 if throttle > 0 else -1) if throttle else 0
         if self.inverted: sign = -sign
         if not sign: self.stop(now); return
-        if self.sign and sign != self.sign: self.stop(now)
+        if self.sign and sign != self.sign:
+            self.stop(now)
+            if self.failed: raise OSError('motor reversal stop failed')
         if self.last_sign and sign != self.last_sign and self.off_at is not None:
             if elapsed(now, self.off_at) < self.dead_ms: return
         if sign != self.sign:
@@ -59,10 +71,12 @@ class MotorBank:
     def __init__(self, c, machine):
         validate_motors(c)
         self.channels = {}; self.enables = []; self.pwms = []
+        self.faulted = False; self.machine = machine; self.enable_gpios = []
         pins = c['pins']; P = machine.Pin
         try:
             # Both EN pins are driven low before either channel is configured.
             for side in ('left', 'right'):
+                self.enable_gpios.append(pins['motor_' + side + '_pwm'])
                 self.enables.append(P(pins['motor_' + side + '_pwm'], P.OUT, value=0))
             for index, side in enumerate(('left', 'right')):
                 a = P(pins['motor_' + side + '_a'], P.OUT, value=0)
@@ -76,10 +90,12 @@ class MotorBank:
             self.stop(0); raise
 
     def request(self, throttle, now, side=None):
+        if self.faulted: raise OSError('motor output fault latched; check hardware and restart')
         if side is not None and side not in self.channels: raise ValueError('select left or right motor')
         try:
             for name, channel in self.channels.items():
                 channel.request(throttle if side is None or name == side else 0, now)
+                if channel.failed: raise OSError('motor stop failed')
         except BaseException:
             self.stop(now); raise
 
@@ -87,13 +103,21 @@ class MotorBank:
         # Attempt every enable, even if one peripheral has failed.
         for channel in self.channels.values():
             try: channel.stop(now)
-            except Exception: pass
+            except BaseException: self.faulted = True
+            if channel.failed: self.faulted = True
         for pwm in self.pwms:
             try: pwm.duty_u16(0)
-            except Exception: pass
+            except BaseException:
+                self.faulted = True
+                try: pwm.deinit()
+                except BaseException: pass
         for enable in self.enables:
             try: enable.value(0)
-            except Exception: pass
+            except BaseException: self.faulted = True
+        if self.faulted:
+            for gpio in self.enable_gpios:
+                try: self.machine.Pin(gpio, self.machine.Pin.OUT, value=0)
+                except BaseException: pass
 
 
 class ServoOutput:

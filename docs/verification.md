@@ -5,7 +5,7 @@
 Base revision: c0ab3676d302f4a6cb3b689c0b06e6b34a434fed. The supplied implementation
 spec is recorded in `docs/superpowers/specs/2026-12-02-final-hardware-spec.md`.
 
-- `python3 -m unittest discover -s tests -q`: 69 passing tests. New hardware
+- `python3 -m unittest discover -s tests -q`: 75 passing tests. New hardware
   fakes exercise L298N direction/PWM, independent inversion, duty limits,
   nonblocking reversal and rollover, boot/setup/interrupt cleanup, conservative
   asymmetric servo calibration, fan polarity, reserved GPIO/display/I2C/ADC
@@ -16,13 +16,23 @@ spec is recorded in `docs/superpowers/specs/2026-12-02-final-hardware-spec.md`.
   packages, validates correct role/boot contents and credential exclusion, and
   checks all four profile/role private config generation paths and overwrite
   refusal. New tests failed before the corresponding implementations/fixes.
+- `npm run test:browser` against the reviewed reverse-enabled simulator passes
+  the bounded normal trip, reverse exit, hazard/fan, emergency stop, manual
+  hold/release, desktop/mobile layout and no browser errors.
 - Python compilation and `git diff --check` pass. Dashboard source/interaction
-  behavior is unchanged; the prior browser acceptance remains relevant. Network
+  layout is unchanged. Network
   API names were checked against official ESP32 MicroPython 1.28 and 1.29 source.
 - The regular/reverse Feather pin maps were checked against official Adafruit
   guides, schematics and upstream definitions. Both fit the full 13-signal motion
   arrangement without an expander or removed production sensor. Proposed pins
   remain physically unconfirmed; fan trigger polarity intentionally stays null.
+- One independent whole-change review identified five important issues. Failing
+  regressions reproduced PWM-stop failure, alarm clearing across an ADC fault,
+  private-file packaging, AP enable/configuration compatibility and unconfirmed
+  gas settings. One repair pass added latched output faults with independent
+  direction shutdown/PWM detach, alarm-dwell retention, explicit distribution
+  manifests, bounded AP fallback/interrupt/constructor cleanup, and null physical
+  gas warmup/divider fields. The full suite is green; no minors were deferred.
 
 These are host-side software checks, not measured electrical behavior. No board
 files were erased/flashed, loads energized, battery/regulator ratings established,

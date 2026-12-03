@@ -83,7 +83,7 @@ python3 tools/configure_board.py motion adafruit_feather_esp32s3_tft /tmp/hazmat
    and enter the configured operator token. No internet is needed.
 
 Hardware support includes L298N 1kHz PWM with independent polarity/duty caps and
-nonblocking reversal dead time, MG90S 50Hz calibrated/inverted steering, measured
+nonblocking reversal dead time, MG90S 50Hz calibrated/inverted steering, configurable
 fan trigger polarity, analog gas and
 TMP36, LSM6DSO-family registers, INA219 shunt/bus measurement and minimal ST7789
 text output. These have **not been exercised on physical boards**. Exact GPIO,

@@ -129,6 +129,7 @@ For physical layout and power-net verification, use Adafruit’s [regular Eagle 
 | `fan_active_high` | `null`. Set `true` or `false` only after testing. |
 | `safety.min_voltage`, `safety.max_current_a`, `safety.obstacle_cm`, `safety.max_tilt_deg` | 6.4 V, 3 A, 25 cm, 30°. Verify against actual hardware. |
 | `gas_warning_raw`, `gas_danger_raw` | 30000 and 45000 raw counts. These are demonstration thresholds until the sensor test establishes appropriate values. |
+| `gas_warmup_ms`, `gas_adc_scale` | `null` in physical Hazard templates until the actual sensor, heater requirements and input circuit are identified. Production requires explicit values. |
 
 Use the [standalone bring-up guide](bringup.md) to package and load each test. Keep local credentials and settings out of Git. Follow the [bench sequence](bench-test.md) before enabling production motion or setting `hardware_confirmed`.
 

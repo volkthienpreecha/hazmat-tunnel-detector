@@ -6,6 +6,16 @@ from firmware.shared.boards import validate_pins
 
 
 class PhysicalTests(unittest.TestCase):
+    def test_failed_pwm_stop_clears_directions_detaches_and_latches(self):
+        machine = FakeMachine(); motors = MotorBank(config(), machine)
+        motors.request(.2, 0); machine.pwms[5].broken_duty = True
+        motors.stop(100)
+        self.assertEqual(machine.pwms[5].duty, 0)
+        self.assertTrue(machine.pwms[5].detached)
+        self.assertEqual((machine.pins[9].level, machine.pins[10].level), (0, 0))
+        self.assertEqual(machine.pwms[6].duty, 0)
+        with self.assertRaises(OSError): motors.request(.2, 200)
+
     def test_invalid_sensor_settings_fail_before_actuator_setup(self):
         for changes in (dict(shunt_ohms=0), dict(shunt_ohms=True),
                         dict(imu_address=True), dict(power_address=128)):

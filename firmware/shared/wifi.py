@@ -19,10 +19,12 @@ def start_ap(c, network_module=None, clock=None):
     WLAN = network_module.WLAN
     sta_id = getattr(WLAN, 'IF_STA', getattr(network_module, 'STA_IF', 0))
     ap_id = getattr(WLAN, 'IF_AP', getattr(network_module, 'AP_IF', 1))
-    sta, ap = WLAN(sta_id), WLAN(ap_id)
+    sta = None; ap = None
     error = None
     for attempt in range(2):
         try:
+            if sta is None: sta = WLAN(sta_id)
+            if ap is None: ap = WLAN(ap_id)
             # Explicitly clear old STA reconnect intent retained across soft reset.
             # ESP-IDF can report WIFI_NOT_STARTED for a cold/inactive STA.
             # MicroPython clears reconnect intent before raising that error.
@@ -30,8 +32,14 @@ def start_ap(c, network_module=None, clock=None):
             except OSError: pass
             sta.active(False); ap.active(False)
             clock.sleep_ms(100)
-            ap.config(ssid=ssid, key=password, security=3, max_clients=4)
-            ap.active(True)
+            try:
+                ap.config(ssid=ssid, key=password, security=3, max_clients=4)
+            except OSError:
+                # Some ESP-IDF builds require an enabled AP interface to configure.
+                # The HTTP listener is not opened until protected config succeeds.
+                ap.active(True)
+                ap.config(ssid=ssid, key=password, security=3, max_clients=4)
+            if not ap.active(): ap.active(True)
             for _ in range(20):
                 if ap.active() and ap.ifconfig()[0] not in ('0.0.0.0', ''): return ap
                 clock.sleep_ms(100)
@@ -39,6 +47,13 @@ def start_ap(c, network_module=None, clock=None):
         except OSError as exc:
             error = exc
             for interface in (ap, sta):
+                if interface is None: continue
                 try: interface.active(False)
-                except OSError: pass
+                except BaseException: pass
+        except BaseException:
+            for interface in (ap, sta):
+                if interface is None: continue
+                try: interface.active(False)
+                except BaseException: pass
+            raise
     raise OSError('AP failed after two bounded attempts: ' + str(error))

@@ -31,10 +31,13 @@ class FakePin:
 class FakePWM:
     def __init__(self, machine, pin, freq, duty_u16):
         self.machine, self.pin, self.freq, self.duty = machine, pin, freq, duty_u16
+        self.broken_duty = False; self.detached = False
         machine.events.append(('pwm', pin.gpio, duty_u16))
     def duty_u16(self, value):
+        if self.broken_duty: raise OSError('PWM setter failed')
         self.duty = value; self.machine.events.append(('pwm', self.pin.gpio, value))
-    def deinit(self): self.duty_u16(0)
+    def deinit(self):
+        self.duty = 0; self.detached = True; self.machine.events.append(('deinit', self.pin.gpio, 0))
 
 
 class FakeMachine:

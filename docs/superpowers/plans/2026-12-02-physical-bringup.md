@@ -1,6 +1,6 @@
 # Physical Hardware Bring-up Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Adapt existing rover firmware to the selected L298N, MG90S, fan and
 Feather hardware, with independent operator-controlled bench tests.
@@ -60,23 +60,23 @@ start_ap(config,network_module=None,clock=None) returns active AP or raises afte
 cleanup. motion_main/hazard_main use try/finally around all setup.
 Bring-up functions accept explicit config and import machine only on invocation.
 
-- [ ] Write failing host-side tests with deterministic fake Pin/PWM/ADC/I2C/time
+- [x] Write failing host-side tests with deterministic fake Pin/PWM/ADC/I2C/time
   for direction, polarity, clamping, startup failure, reversal, servo/fan, profile
   conflicts, subset sensors, configurable safety/gas thresholds and packaging.
-- [ ] Run focused tests; expect missing-adapter/config/startup failures.
-- [ ] Implement smallest shared adapters and strict configuration validation;
+- [x] Run focused tests; expect missing-adapter/config/startup failures.
+- [x] Implement smallest shared adapters and strict configuration validation;
   preserve all existing controller interfaces and tests.
-- [ ] Add independent explicit-command scripts and safe networking/startup.
-- [ ] Run full Python suite and all production/bring-up package checks; expect
+- [x] Add independent explicit-command scripts and safe networking/startup.
+- [x] Run full Python suite and all production/bring-up package checks; expect
   all passing, no credentials included, no import-triggered activation.
-- [ ] Update hardware inventory, exact variant wiring worksheet, power diagram,
+- [x] Update hardware inventory, exact variant wiring worksheet, power diagram,
   calibration and flashing/restore steps with unresolved physical facts.
-- [ ] Compile/check source and exercise simulator integration; browser only if
+- [x] Compile/check source and exercise simulator integration; browser only if
   dashboard behavior changes. Commit verified implementation locally.
 
 ## Final gates
 
-- [ ] One fresh whole-change review, fix material findings with RED→GREEN tests.
-- [ ] Record verified project lessons and one bounded consolidation pass.
-- [ ] Report exact checks and unresolved hardware conditions without declaring
+- [x] One fresh whole-change review, fix material findings with RED→GREEN tests.
+- [x] Record verified project lessons and one bounded consolidation pass.
+- [x] Report exact checks and unresolved hardware conditions without declaring
   the assembly physically verified.

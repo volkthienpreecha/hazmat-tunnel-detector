@@ -114,6 +114,7 @@ class Hazard:
         if not number(temp_warning,-40,125) or not number(temp_danger,-40,125) or temp_warning>=temp_danger:raise ValueError('invalid temperature thresholds')
         self.warmup_ms=warmup_ms;self.gw=gas_warning;self.gd=gas_danger;self.tw=temp_warning;self.td=temp_danger
         self.level='warming';self.fan=True;self.samples=[];self.clear_at=None;self.started=None;self.gas=None;self.temp=None
+        self.alarm='normal'
     def update(self,now,gas,temp):
         if self.started is None:self.started=now
         self.gas=gas;self.temp=temp
@@ -126,12 +127,13 @@ class Hazard:
         if len(self.samples)>5:self.samples.pop(0)
         avg=sum(self.samples)/len(self.samples)
         target='danger' if gas>=self.gd or temp>=self.td else ('warning' if avg>=self.gw or temp>=self.tw else 'normal')
-        if target=='danger' or (target=='warning' and self.level!='danger'):
-            self.level=target;self.clear_at=None
-        elif self.level in ('danger','warning'):
+        if target=='danger' or (target=='warning' and self.alarm!='danger'):
+            self.alarm=target;self.clear_at=None
+        elif self.alarm in ('danger','warning'):
             if avg<self.gw*.9 and temp<self.tw-2:
                 if self.clear_at is None:self.clear_at=now
-                if elapsed(now,self.clear_at)>=3000:self.level='normal'
+                if elapsed(now,self.clear_at)>=3000:self.alarm='normal'
             else:self.clear_at=None
-        else:self.level=target
+        else:self.alarm=target
+        self.level=self.alarm
         self.fan=self.level!='normal'

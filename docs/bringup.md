@@ -43,6 +43,9 @@ to the new package's root instead of generating new credentials. Preserve each
 board's own config separately. Set `fan_active_high` only after measuring the
 isolated switch trigger. Confirm `temperature_model` before selecting TMP36
 conversion; other temperature models require a matching driver.
+Physical gas warmup and divider scale also remain `null` until the gas sensor
+and circuit are identified. Raw gas bench reads do not require those values;
+production refuses an unconfirmed warmup/scale.
 
 ## Back up old board files before replacing them
 
@@ -183,6 +186,13 @@ clears old STA reconnect intent and never calls STA.connect. Network API aliases
 were checked against MicroPython [1.28](https://github.com/micropython/micropython/blob/v1.28.0/ports/esp32/network_wlan.c)
 and [1.29](https://github.com/micropython/micropython/blob/v1.29.0/ports/esp32/network_wlan.c).
 The physical Wi-Fi Internal State Error still needs a real-board regression test.
+An enable/configure fallback covers SDKs that require an active AP before
+configuration; the dashboard listener is opened only after protected settings
+have succeeded. Configuration errors or interrupts deactivate created interfaces.
+
+The packager copies an explicit file manifest and rejects credentials in public
+example JSON. Private configs, backups and arbitrary files under shared/, configs/
+or dashboard/ are not included in generated packages.
 
 ## Restore production after the independent tests pass
 
