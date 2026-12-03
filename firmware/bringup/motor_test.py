@@ -1,13 +1,11 @@
 """REPL: test=MotorTest(); test.pulse('left', .15, 300); test.stop()."""
-from .common import environment, confirm, duration, number, elapsed, MotorBank
+from .common import environment, confirm, duration, number, elapsed, MotorBank, motor_pin_names
 
 
 class MotorTest:
     def __init__(self, c=None, machine=None, clock=None):
         c, machine, self.clock = environment(c, machine, clock)
-        names = tuple('motor_' + side + '_' + suffix for side in ('left', 'right') for suffix in ('pwm', 'a', 'b'))
-        if c.get('motor_driver', 'L298N') == 'TB6612FNG': names += ('motor_standby',)
-        confirm(c, names); self.motors = MotorBank(c, machine)
+        confirm(c, motor_pin_names(c)); self.motors = MotorBank(c, machine)
 
     def stop(self):
         self.motors.stop(self.clock.ticks_ms())
@@ -15,7 +13,7 @@ class MotorTest:
 
     def pulse(self, side, throttle=.15, duration_ms=300):
         self.stop()
-        if side not in ('left', 'right', 'both'): raise ValueError('select left, right or both')
+        if side != 'both' and side not in self.motors.channels: raise ValueError('select an available channel, or both for the parallel group')
         if not number(throttle, -.2, .2): raise ValueError('bench throttle must be within +/-0.2')
         duration(duration_ms)
         start = self.clock.ticks_ms()

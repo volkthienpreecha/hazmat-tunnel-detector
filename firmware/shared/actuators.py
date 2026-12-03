@@ -3,16 +3,41 @@ from .control import number, elapsed
 from .boards import validate_pins
 
 
+def motor_sides(c):
+    layout = c.get('motor_layout', 'dual_channel')
+    if layout == 'single_channel_parallel': return ('drive',)
+    if layout == 'dual_channel': return ('left','right')
+    raise ValueError('unsupported motor layout')
+
+
+def motor_prefix(side): return 'motor_' if side == 'drive' else 'motor_' + side + '_'
+
+
+def motor_pin_names(c):
+    sides = motor_sides(c)
+    names = tuple(motor_prefix(side) + suffix for side in sides for suffix in ('pwm','a','b'))
+    driver = c.get('motor_driver','L298N')
+    standby = c.get('motor_standby_mode','gpio' if driver == 'TB6612FNG' else 'none')
+    if driver == 'TB6612FNG':
+        if standby not in ('gpio','hardwired_high'): raise ValueError('select TB6612 standby wiring')
+        if standby == 'gpio': names += ('motor_standby',)
+    elif standby != 'none' or sides == ('drive',):
+        raise ValueError('shared diagram drive requires TB6612FNG')
+    return names
+
+
 def validate_motors(c):
     driver = c.get('motor_driver', 'L298N')
     if driver not in ('L298N', 'TB6612FNG'): raise ValueError('unsupported motor driver')
-    if driver == 'TB6612FNG':
-        names = tuple('motor_' + side + '_' + suffix for side in ('left','right') for suffix in ('pwm','a','b'))
-        validate_pins(c, names + ('motor_standby',))
-    for side in ('left', 'right'):
-        if type(c.get('motor_' + side + '_inverted', False)) is not bool:
+    names = motor_pin_names(c)
+    if any(key.startswith('motor_') and key not in names and value is not None for key,value in c.get('pins',{}).items()):
+        raise ValueError('motor pins conflict with selected layout/standby wiring')
+    validate_pins(c, names)
+    for side in motor_sides(c):
+        prefix = motor_prefix(side)
+        if type(c.get(prefix + 'inverted', False)) is not bool:
             raise ValueError('motor polarity must be boolean')
-        if not number(c.get('motor_' + side + '_pwm_limit', .5), .01, .5):
+        if not number(c.get(prefix + 'pwm_limit', .5), .01, .5):
             raise ValueError('motor PWM limit must be .01..0.5')
     dead = c.get('motor_reversal_dead_ms', 100)
     if type(dead) is not int or not 0 <= dead <= 1000: raise ValueError('invalid reversal dead time')
@@ -79,29 +104,32 @@ class MotorBank:
         self.channels = {}; self.enables = []; self.pwms = []
         self.faulted = False; self.machine = machine; self.enable_gpios = []
         self.standby = None
+        sides = motor_sides(c)
         pins = c['pins']; P = machine.Pin
         try:
-            if c.get('motor_driver', 'L298N') == 'TB6612FNG':
+            if 'motor_standby' in motor_pin_names(c):
                 self.standby = P(pins['motor_standby'], P.OUT, value=0)
-            # Both EN pins are driven low before either channel is configured.
-            for side in ('left', 'right'):
-                self.enable_gpios.append(pins['motor_' + side + '_pwm'])
-                self.enables.append(P(pins['motor_' + side + '_pwm'], P.OUT, value=0))
-            for index, side in enumerate(('left', 'right')):
-                a = P(pins['motor_' + side + '_a'], P.OUT, value=0)
-                b = P(pins['motor_' + side + '_b'], P.OUT, value=0)
+            # Every used PWM is low before direction setup. Hardwired STBY is
+            # never attached to a GPIO; the shared drive has only channel A.
+            for side in sides:
+                self.enable_gpios.append(pins[motor_prefix(side) + 'pwm'])
+                self.enables.append(P(pins[motor_prefix(side) + 'pwm'], P.OUT, value=0))
+            for index, side in enumerate(sides):
+                prefix = motor_prefix(side)
+                a = P(pins[prefix + 'a'], P.OUT, value=0)
+                b = P(pins[prefix + 'b'], P.OUT, value=0)
                 pwm = machine.PWM(self.enables[index], freq=1000, duty_u16=0)
                 self.pwms.append(pwm)
                 self.channels[side] = MotorChannel(pwm, a, b,
-                    c.get('motor_' + side + '_inverted', False),
-                    c.get('motor_' + side + '_pwm_limit', .5), c.get('motor_reversal_dead_ms', 100))
+                    c.get(prefix + 'inverted', False),
+                    c.get(prefix + 'pwm_limit', .5), c.get('motor_reversal_dead_ms', 100))
         except BaseException:
             self.stop(0); raise
 
     def request(self, throttle, now, side=None):
         if self.faulted: raise OSError('motor output fault latched; check hardware and restart')
-        if side is not None and side not in self.channels: raise ValueError('select left or right motor')
         try:
+            if side is not None and side not in self.channels: raise ValueError('select an available motor channel')
             for name, channel in self.channels.items():
                 channel.request(throttle if side is None or name == side else 0, now)
                 if channel.failed: raise OSError('motor stop failed')

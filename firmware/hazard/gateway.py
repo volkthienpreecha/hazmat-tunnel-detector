@@ -60,10 +60,12 @@ class Gateway:
         age=elapsed(self.now,self.motion_at) if self.motion_at is not None else None
         retreat=self.motion.get('retreat_enabled')
         if age is None or age>=1000 or type(retreat) is not bool:retreat=None
+        motion_mode=self.motion.get('motion_mode')
+        if age is None or age>=1000 or motion_mode not in ('sensor_guarded','timed_demo'):motion_mode=None
         return dict(mode='simulation' if self.simulation else 'hardware',uptime_ms=self.now,peer_age_ms=age,connected=age is not None and age<1000,
                     hazard=self.hazard.level,fan=self.hazard.fan,gas_raw=self.hazard.gas,temperature_c=self.hazard.temp,
                     sensors={k:v for k,v in self.sensors.items() if k!='motion'},motion=self.motion,events=self.events,last_ack=self.last_ack,
-                    retreat_enabled=retreat,local_age_ms=elapsed(self.now,self.last_sample) if self.last_sample is not None else None)
+                    retreat_enabled=retreat,motion_mode=motion_mode,local_age_ms=elapsed(self.now,self.last_sample) if self.last_sample is not None else None)
     def request(self,path,headers,obj):
         if path=='/api/command':return self.command(self.now,headers,obj.get('action'),obj.get('payload',{}))
         return {'error':'scenario endpoint only available in simulation'}

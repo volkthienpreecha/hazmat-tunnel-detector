@@ -1,12 +1,12 @@
 try:
     from shared.boards import validate_pins
-    from shared.actuators import MotorBank, ServoOutput, FanOutput
+    from shared.actuators import MotorBank, ServoOutput, FanOutput, motor_pin_names
     from shared.sensors import SensorReader
     from shared.runtime import load_config, Peer
     from shared.control import number, elapsed
 except ImportError:
     from firmware.shared.boards import validate_pins
-    from firmware.shared.actuators import MotorBank, ServoOutput, FanOutput
+    from firmware.shared.actuators import MotorBank, ServoOutput, FanOutput, motor_pin_names
     from firmware.shared.sensors import SensorReader
     from firmware.shared.runtime import load_config, Peer
     from firmware.shared.control import number, elapsed

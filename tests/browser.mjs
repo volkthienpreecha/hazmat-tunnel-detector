@@ -6,13 +6,21 @@ const {mkdir}=await import('node:fs/promises');
 await mkdir('output/playwright',{recursive:true});
 const browser=await chromium.launch({headless:true});
 const page=await browser.newPage({viewport:{width:1440,height:1000}});
+const baseURL=process.env.HAZMAT_TEST_URL||'http://127.0.0.1:8080';
 page.setDefaultTimeout(6000);
 const errors=[];page.on('pageerror',e=>errors.push(e.message));
 const assert=(value,message)=>{if(!value)throw new Error(message)};
-await page.goto('http://127.0.0.1:8080');
+await page.goto(baseURL);
 await page.waitForFunction(()=>document.querySelector('#scenario')&&!document.querySelector('#simulation').hidden);
+const initialState=await (await page.request.get(baseURL+'/api/state')).json();
+if(initialState.motion_mode==='timed_demo'){
+  await page.waitForFunction(()=>document.querySelector('#motion-capabilities').textContent.includes('no obstacle'));
+  for(const id of ['distance','tilt','voltage','current'])assert(await page.locator('#'+id).innerText()==='Not installed','absent '+id+' must be explicit');
+  assert(initialState.sensors.distance_cm===null&&initialState.sensors.voltage===null,'no synthetic health readings in timed demo');
+  assert(await page.locator('#scenario option[value="obstacle"]').isDisabled(),'unavailable obstacle protection must not be selectable');
+}
 // Reset simulator state so this test can be rerun on an existing server.
-await page.request.post('http://127.0.0.1:8080/api/scenario',{headers:{'X-Operator-Token':'demo-token'},data:{scenario:'normal'}});
+await page.request.post(baseURL+'/api/scenario',{headers:{'X-Operator-Token':'demo-token'},data:{scenario:'normal'}});
 await page.waitForTimeout(5000);
 await page.getByLabel('Operator token').fill('demo-token');
 await page.getByRole('button',{name:'Connect controls',exact:true}).click();
@@ -24,7 +32,7 @@ await page.getByRole('button',{name:'Start inspection',exact:true}).click();
 await page.waitForFunction(()=>document.querySelector('#phase').textContent==='Inspect');
 await page.waitForFunction(()=>document.querySelector('#phase').textContent==='Turnaround');
 assert(Number(await page.locator('#throttle').getAttribute('data-value'))===0,'turnaround must stop');
-const tripState=await (await page.request.get('http://127.0.0.1:8080/api/state')).json();
+const tripState=await (await page.request.get(baseURL+'/api/state')).json();
 if(tripState.retreat_enabled){
   await page.waitForFunction(()=>document.querySelector('#phase').textContent==='Retreat');
   assert(Number(await page.locator('#throttle').getAttribute('data-value'))<0,'exit must reverse');
@@ -50,6 +58,7 @@ const forward=page.getByRole('button',{name:'Drive forward',exact:true});
 await forward.hover();await page.mouse.down();
 await page.waitForFunction(()=>Number(document.querySelector('#throttle').dataset.value)>0,{},{timeout:1200});
 assert(Number(await page.locator('#throttle').getAttribute('data-value'))>0,'manual hold must drive');
+if(tripState.motion_mode==='timed_demo')assert(Number(await page.locator('#throttle').getAttribute('data-value'))<=.2,'demo manual UI must clamp throttle');
 await page.mouse.up();await page.waitForFunction(()=>Number(document.querySelector('#throttle').getAttribute('data-value'))===0,{},{timeout:1500});
 assert(Number(await page.locator('#throttle').getAttribute('data-value'))===0,'release must stop');
 await page.evaluate(()=>scrollTo(0,0));

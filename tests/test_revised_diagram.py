@@ -159,13 +159,18 @@ class RevisedDiagramTests(unittest.TestCase):
             self.assertIs(c['hardware_confirmed'], False)
             if c['role'] == 'motion':
                 self.assertEqual(c['motor_driver'], 'TB6612FNG')
-                self.assertEqual(c['pins']['motor_standby'], 14)
+                self.assertNotIn('motor_standby',c['pins'])
+                self.assertEqual(c['motor_layout'],'single_channel_parallel')
+                self.assertEqual(c['motor_standby_mode'],'hardwired_high')
+                self.assertEqual(c['motion_mode'],'timed_demo')
+                self.assertIs(c['timed_demo_confirmed'],False)
+                c['timed_demo_confirmed']=True
                 c['hardware_confirmed'] = True; validate_config(c)
             else:
                 self.assertEqual(c['temperature_model'], 'DS18B20')
                 self.assertEqual(c['gas_model'], 'MQ-2')
                 self.assertEqual(c['pins']['temp_onewire'], 6)
-                for key in ('gas_warning_raw','gas_danger_raw','gas_warmup_ms','gas_adc_scale','fan_active_high'):
+                for key in ('gas_warning_raw','gas_danger_raw','gas_warmup_ms','gas_adc_scale'):
                     self.assertIsNone(c[key])
                 c['hardware_confirmed'] = True
                 with self.assertRaises(ValueError): Hardware(c, FakeMachine(), Clock())

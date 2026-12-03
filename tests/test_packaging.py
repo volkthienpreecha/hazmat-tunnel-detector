@@ -84,7 +84,7 @@ class PackagingTests(unittest.TestCase):
                     if role == 'hazard':
                         self.assertGreaterEqual(len(c['operator_token']), 24)
                         self.assertNotEqual(c['ap_password'], 'CHANGE-ME')
-                        self.assertIsNone(c['fan_active_high'])
+                        self.assertIs(c['fan_active_high'], True)
                         self.assertIsNone(c['gas_warmup_ms'])
                         self.assertIsNone(c['gas_adc_scale'])
                     original = path.read_bytes()

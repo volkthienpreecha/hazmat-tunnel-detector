@@ -1,7 +1,7 @@
 """Production hardware facade. Constructor failures stop created drive outputs."""
-from .control import number, validate_mission, safety_limits, gas_thresholds
+from .control import number, validate_mission, safety_limits, gas_thresholds, configured_motion_mode
 from .boards import validate_pins, validate_display, profile
-from .actuators import MotorBank, ServoOutput, FanOutput, validate_actuators
+from .actuators import MotorBank, ServoOutput, FanOutput, validate_actuators, motor_pin_names
 from .sensors import SensorReader, tmp36_c, imu_decode, power_decode
 
 MOTION_PINS = ('uart_tx','uart_rx','sda','scl','motor_left_pwm','motor_left_a','motor_left_b','motor_right_pwm','motor_right_a','motor_right_b','servo','trig','echo')
@@ -11,6 +11,7 @@ def validate_config(c):
     role = c.get('role')
     if role not in ('motion', 'hazard'): raise ValueError('role must be motion or hazard')
     if role == 'motion':
+        mode = configured_motion_mode(c)
         validate_mission(c.get('allow_clear_path_retreat',False), c.get('inspection_ms',5000), c.get('turnaround_ms',500))
         safety_limits(c.get('safety'))
         if not number(c.get('shunt_ohms', .1), .001, 10): raise ValueError('invalid shunt resistance')
@@ -19,9 +20,10 @@ def validate_config(c):
             if type(value) is not int or not 1 <= value <= 127: raise ValueError('invalid I2C address: ' + key)
     if c.get('hardware_confirmed') is not True: raise ValueError('confirm board, pinout and power design first')
     profile(c)
-    required = MOTION_PINS if role == 'motion' else HAZARD_PINS
-    if role == 'motion' and c.get('motor_driver', 'L298N') == 'TB6612FNG':
-        required += ('motor_standby',)
+    required = HAZARD_PINS
+    if role == 'motion':
+        required = ('uart_tx','uart_rx','servo') + motor_pin_names(c)
+        if mode == 'sensor_guarded': required += ('sda','scl','trig','echo')
     if role == 'hazard' and c.get('temperature_model') == 'DS18B20':
         required = ('uart_tx','uart_rx','gas_adc','temp_onewire','fan')
     pins = c.get('pins', {})
@@ -50,13 +52,16 @@ class Hardware:
                 self.fan = FanOutput(c, machine); self.fan.set(True)
             self.sensors = SensorReader(c, machine, clock)
             if c['role'] == 'motion':
-                self.sensors.read('imu'); self.sensors.read('power')
+                if configured_motion_mode(c) == 'sensor_guarded':
+                    self.sensors.read('imu'); self.sensors.read('power')
             else:
                 self.sensors.adc('gas_adc'); self.sensors.read('temperature')
         except BaseException:
             self.safe(); raise
 
     def read(self):
+        if self.config['role'] == 'motion' and self.config.get('motion_mode') == 'timed_demo':
+            return dict(distance_cm=None,tilt_deg=None,voltage=None,current_a=None,motion_sensor_status='not_installed')
         out = {}
         names = ('ultrasonic','imu','power') if self.config['role'] == 'motion' else ('gas','temperature')
         for name in names: out.update(self.sensors.read(name))

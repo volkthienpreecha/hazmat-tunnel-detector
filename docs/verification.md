@@ -1,5 +1,16 @@
 # Verification record
 
+## Diagram-only inventory alignment (base cd02c5a)
+
+The user prioritizes the supplied diagram and explicitly confirms no ultrasonic/IMU/INA219 is present. Current configuration supersedes the earlier dual-channel/GPIO14 assumptions; see `docs/superpowers/specs/2026-12-02-diagram-only-spec.md`.
+
+- `python3 -m unittest discover -s tests -q`: 95 passing tests before final review. New adapter/mode regressions were observed RED before implementation. Shared channel A and hardwired standby do not allocate GPIO14 or channel B. Tests cover mixed-layout rejection before writes, shared inversion/limit, invalid independent commands stopping output, reversal delay, PWM/setup cleanup and bounded shared bench pulse.
+- Explicit timed-demo configuration requires its local confirmation, at most5s entry and manual20% limit. Real Hardware+MotionNode tests verify startup without absent sensors, null telemetry, full bounded trip, hazard ventilation, peer timeout, read error, manual expiry and latched estop. Legacy missing-sensor failure and guarded tests remain green. Optional reverse still uses elapsed entry time and is disabled in public profiles.
+- Browser acceptance against `python3 -m simulator.server --timed-demo --allow-retreat` passed: full trip/reverse, hazard/fan/estop, manual hold/release, desktop/mobile, no console errors. Additional assertions check visible missing-protection notice, four `Not installed` diagnostics/null measurements, disabled unsupported scenarios and20% manual limit. Desktop screenshot inspected visually. The same full browser suite also passed in legacy sensor-guarded mode on port8081.
+- Python compilation, JavaScript syntax and diff whitespace checks passed. Nine fresh packages built/inspected in ignored `artifacts/diagram-only-20261202`, matching source with no private configs and all physical/bench/demo confirmations false. Both variants use the valid Feather GPIO map; classic ESP32 numbers in the drawing remain incompatible.
+- No board upload, actuator activation, actual electrical measurement or calibration. The five pasted hardware checks remain: combined current and motor voltage, loaded5V stability, board/GPIO identity, MOSFET gate drive and battery/fuse/wire ratings. Raw2S motor VM, original divider margin and IRLZ44N3.3V switching are unverified hardware issues; software does not certify them safe.
+
+
 ## 2026-12-02 revised diagram integration
 
 Supersedes the previous physical inventory for the new build. See `docs/superpowers/specs/2026-12-02-revised-diagram-spec.md` and `docs/diagram-corrections.md`.

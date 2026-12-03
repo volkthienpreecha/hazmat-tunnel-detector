@@ -1,7 +1,7 @@
 """Board runtime and UART transport shared with simulator integration tests."""
 import json
 from .protocol import FrameParser, Receiver, encode
-from .control import Motion,Hazard,elapsed
+from .control import Motion,Hazard,elapsed,configured_motion_mode
 
 class Peer:
     def __init__(self,uart,session):
@@ -40,7 +40,7 @@ def load_config():
 
 class MotionNode:
     def __init__(self,c,hardware,peer):
-        self.motion=Motion(c.get('allow_clear_path_retreat',False),c.get('inspection_ms',5000),c.get('turnaround_ms',500),c.get('safety'));self.hardware=hardware;self.peer=peer
+        self.motion=Motion(c.get('allow_clear_path_retreat',False),c.get('inspection_ms',5000),c.get('turnaround_ms',500),c.get('safety'),configured_motion_mode(c));self.hardware=hardware;self.peer=peer
         self.last_sample=None;self.last_send=None;self.sensors={};self.hazard='fault';self.hazard_at=None
     def step(self,now):
         m=self.motion;peer=self.peer
@@ -55,6 +55,8 @@ class MotionNode:
         if self.last_sample is None or elapsed(now,self.last_sample)>=100:
             try:self.sensors=self.hardware.read()
             except Exception:self.sensors={}
+            if self.motion.mode=='timed_demo' and self.sensors:
+                self.sensors=dict(distance_cm=None,tilt_deg=None,voltage=None,current_a=None,motion_sensor_status='not_installed')
             self.last_sample=now
         healthy=bool(self.sensors) and self.hazard_at is not None and elapsed(now,self.hazard_at)<1000
         m.update(now,dict(self.sensors,hazard=self.hazard,ready=healthy));self.hardware.apply(m.snapshot())

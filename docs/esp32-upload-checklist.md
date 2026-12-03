@@ -6,7 +6,7 @@ mpremote commands, [diagram-corrections.md](diagram-corrections.md) for changes 
 
 ## 1. Assign and identify boards
 
-- [x] Intended board 1 role: motion (car motors, steering, ultrasonic, IMU, power).
+- [x] Intended board 1 role: motion (parallel rear motors, steering; explicit timed demo without extra sensors).
 - [x] Intended board 2 role: hazard (gas, temperature, fan, TFT, Wi-Fi dashboard).
 - [x] Both boards individually reached a MicroPython prompt in Thonny.
 - [ ] Label the boards **1 — CAR** and **2 — GAS/FAN**; identify regular versus
@@ -45,9 +45,9 @@ Build fresh packages and transfer only physically verified values.
 
 - [ ] Back up existing board files before replacing incompatible course boot.py
   and main.py. The project boot.py never connects to Berkeley-IoT or any Wi-Fi.
-- [ ] Motion alone: blink, one TT motor at a time, motor polarity, stopped
+- [ ] Motion alone: blink, shared parallel motor group, physical motor polarity, stopped
   reversal dead time, then MG90S center and small endpoint adjustments.
-- [ ] Read each Motion sensor independently and confirm its model/address/units.
+- [ ] Confirm `timed_demo` and its absent-sensor limitations; no ultrasonic/IMU/INA219 is required in this selected mode.
 - [ ] Hazard alone: identify gas/temperature parts, check voltages, establish raw
   thresholds, measure MOSFET polarity/compatibility, then test the 5V fan.
 - [ ] Test UART with crossed TX/RX and common ground, then Hazard AP independently.
@@ -55,7 +55,7 @@ Build fresh packages and transfer only physically verified values.
 ## 4. Restore production and integrate
 
 - [ ] Complete the physical bench checklist and set hardware_confirmed true only
-  after all required production sensors, power and wiring are confirmed.
+  after the installed sensors, power and wiring are confirmed. Set Motion `timed_demo_confirmed` only after verifying the supervised clear-path setup.
 - [ ] Upload package **contents** to the board root: boot.py, main.py,
   config.local.json and shared/. Hazard also requires gateway.py and dashboard/.
   Bench packages use bringup/ instead of the production gateway/dashboard.
@@ -66,6 +66,6 @@ Build fresh packages and transfer only physically verified values.
 - [ ] Test a straight clear mock tunnel; reverse stays disabled until the rear
   path has been confirmed clear. Timed reversing does not measure return position.
 
-Still unresolved: exact PCB revision and sensor models/availability, electrical
+Still unresolved: exact PCB revision and actual module ratings, electrical
 ratings/compatibility, measured power behavior and actual mechanical calibration.
 See the full [unresolved hardware list](hardware.md#unresolved-physical-specifications).

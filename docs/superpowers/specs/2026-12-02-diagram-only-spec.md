@@ -1,0 +1,13 @@
+# Diagram-only rover firmware
+
+User explicitly prioritizes matching the supplied real diagram over the previous recommended wiring and confirms only the components in that diagram are available. This supersedes the earlier assumption of independent rear motor channels and installed ultrasonic/IMU/INA219. No hardware upload or activation is authorized by this code change.
+
+Implement a TB6612FNG single shared channel A for both parallel rear motors with STBY tied to VCC=3.3V as drawn. No GPIO may drive this hardwired STBY; channel B stays unused and tied inactive in the harness. Configure just motor_pwm=GPIO5, motor_a=GPIO9, motor_b=GPIO10 and servo=18 on supported S3 Feather variants. Shared inversion/duty, bounded pulses and reversal dead time apply to the combined drive. Retain legacy dual-channel/GPIO-standby support for existing explicitly selected configs.
+
+The drawing's classic ESP32 pin numbers cannot be used on these S3 Feather profiles. Keep valid exposed pin remapping, GPIO5 gas, GPIO6 DS18B20 DQ, GPIO9 fan. Existing DS18B20/MQ-2/fan support remains. Describe the drawing's original 10k-top/20k-bottom divider accurately but preserve the proposed 20k-top/10k-bottom protection correction pending measurement; firmware keeps scale/thresholds unset rather than asserting calibration. Raw 2S motor supply and IRLZ44N gate suitability stay explicit unverified hardware concerns, not software-certified safe.
+
+Use an explicit timed_demo motion mode for the actual component inventory. No ultrasonic/IMU/INA219 imports or initialization, no fake distance/voltage/tilt/current. Telemetry and dashboard identify those measurements as unavailable and explain which protections are absent. Existing sensor_guarded mode remains default for old configs and must retain fail-closed missing-sensor handling.
+
+Timed demo requires explicit local timed_demo_confirmed plus hardware_confirmed; at most5000ms entry, +/-0.2 manual/mission throttle, manual expiry500ms, fresh peer hazard telemetry1000ms, hazard/fault handling, estop latch, 100ms motor reversal deadtime and reverse opt-in remain. No odometry or obstacle/tilt/power protection is implied. Hardware read errors still stop the demo. Expose mode/capabilities to dashboard before arming; no silent success for missing supported sensors.
+
+Keep all physical/bench/demo confirmation flags false in public templates. Retain the pasted five checks: combined motor voltage+stall current per shared channel; loaded5V stability; exact board/pins; fan gate drive; battery/fuse/wire ratings. Gas conditioning/calibration and staged subsystem/communication/stop tests remain required.

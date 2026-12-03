@@ -28,7 +28,9 @@ async function renew(){
   if(!held||driveBusy)return;
   if(!manualReady()){release();return}
   const intent=held;driveBusy=true;
-  try{const ok=await command('drive',{throttle:intent.throttle,steering:intent.steering});if(!ok)release()}
+  const cap=state.motion.manual_throttle_limit;
+  const limit=typeof cap==='number'&&cap>0&&cap<=.5?cap:.2;
+  try{const ok=await command('drive',{throttle:Math.max(-limit,Math.min(limit,intent.throttle)),steering:intent.steering});if(!ok)release()}
   finally{driveBusy=false}
 }
 function hold(button){
@@ -61,9 +63,11 @@ $('connect-form').addEventListener('submit',event=>{event.preventDefault();relea
 $('scenario').addEventListener('change',async()=>{release();try{await post('/api/scenario',{scenario:$('scenario').value})}catch(e){$('command-result').textContent=e.message}});
 function render(){
   if(!state)return;
-  const live=fresh(),motion=state.motion,sim=state.mode==='simulation';
-  $('mode').textContent=sim?'Simulation / no hardware':'Hardware / live sensors';
+  const live=fresh(),motion=state.motion,sim=state.mode==='simulation',demo=state.motion_mode==='timed_demo';
+  $('mode').textContent=(sim?'Simulation':'Hardware')+(demo?' / timed demo':state.motion_mode==='sensor_guarded'?' / sensor guarded':' / awaiting motion mode');
+  $('motion-capabilities').textContent=demo?'Timed demo · no obstacle, tilt or battery/current sensing · 5s maximum entry, 20% throttle':state.motion_mode==='sensor_guarded'?'Sensor guarded · front distance, tilt and power monitoring':'Motion capabilities unknown · awaiting fresh board telemetry';
   $('simulation').hidden=!sim;$('token-help').textContent=sim?'Simulator token: demo-token':'Use your configured operator token';
+  for(const option of $('scenario').options)if(['obstacle','tilt','power'].includes(option.value))option.disabled=demo;
   $('link-label').textContent=live?'Link active':'Link stale';
   for(const id of ['link-dot','motion-dot'])$(id).classList.toggle('live',live);
   $('hazard-dot').classList.toggle('live',performance.now()-received<1000);
@@ -76,6 +80,7 @@ function render(){
   $('phase').textContent=motion.latched?'Emergency stop':title(motion.phase);
   $('distance').textContent=format(state.sensors.distance_cm,' cm',0);$('tilt').textContent=format(state.sensors.tilt_deg,'°');
   $('voltage').textContent=format(state.sensors.voltage,' V',2);$('current').textContent=format(state.sensors.current_a,' A',2);
+  if(demo)for(const id of ['distance','tilt','voltage','current'])$(id).textContent='Not installed';
   $('throttle').textContent=live?format(motion.throttle*100,'%',0):'Unknown';$('throttle').dataset.value=live?motion.throttle:0;
   const normal=live&&state.hazard==='normal'&&!motion.latched;
   $('arm').disabled=!token||!normal||motion.armed;
@@ -85,6 +90,7 @@ function render(){
   $('control-status').textContent=!token?'Locked':motion.armed?'Armed':'Disarmed';
   $('retreat-note').textContent=state.retreat_enabled===true?'Timed reverse exit enabled · keep the rear path clear':state.retreat_enabled===false?'Reverse exit disabled · rover finishes stopped':'Reverse exit setting unknown · awaiting motion board';
   let notice=sim?'Simulation mode. Values and motion are generated; no hardware is connected.':'Hardware mode. Verify pin assignments and calibration before testing.';
+  if(demo)notice=(sim?'Simulation. ':'')+'Timed demo: no obstacle, tilt or battery/current protection. Use a clear, supervised mock tunnel.';
   if(!live)notice='Telemetry stale or disconnected. Motion is inhibited; reconnecting never resumes driving.';
   else if(motion.latched)notice='Emergency stop latched. Clear the fault, reset, then arm again.';
   else if(state.hazard!=='normal')notice=title(state.hazard)+': '+motion.reason+'. Fan '+(state.fan?'requested on':'off')+'.';

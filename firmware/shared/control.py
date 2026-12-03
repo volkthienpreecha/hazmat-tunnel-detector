@@ -19,6 +19,16 @@ def validate_mission(allow_retreat,inspection_ms,turnaround_ms):
     for name,value,lo,hi in (('inspection_ms',inspection_ms,1,120000),('turnaround_ms',turnaround_ms,100,10000)):
         if type(value) is not int or not lo<=value<=hi:raise ValueError('invalid '+name)
 
+def configured_motion_mode(c):
+    mode = c.get('motion_mode','sensor_guarded')
+    if mode not in ('sensor_guarded','timed_demo'): raise ValueError('invalid motion mode')
+    if mode == 'timed_demo':
+        if c.get('timed_demo_confirmed') is not True:
+            raise ValueError('confirm timed demo has no obstacle, tilt or power sensing')
+        if type(c.get('inspection_ms',5000)) is not int or not 1 <= c.get('inspection_ms',5000) <= 5000:
+            raise ValueError('timed demo entry must be at most 5000ms')
+    return mode
+
 def safety_limits(values=None):
     defaults=dict(min_voltage=6.4,max_current_a=3,obstacle_cm=25,max_tilt_deg=30)
     if values is None:return defaults
@@ -29,8 +39,11 @@ def safety_limits(values=None):
     return limits
 
 class Motion:
-    def __init__(self,allow_retreat=False,inspection_ms=5000,turnaround_ms=500,safety=None):
+    def __init__(self,allow_retreat=False,inspection_ms=5000,turnaround_ms=500,safety=None,motion_mode='sensor_guarded'):
         validate_mission(allow_retreat,inspection_ms,turnaround_ms)
+        if motion_mode not in ('sensor_guarded','timed_demo'):raise ValueError('invalid motion mode')
+        if motion_mode=='timed_demo' and inspection_ms>5000:raise ValueError('timed demo entry must be at most 5000ms')
+        self.mode=motion_mode;self.manual_limit=.2 if motion_mode=='timed_demo' else .5
         self.safety=safety_limits(safety)
         self.inspection_ms=inspection_ms;self.turnaround_ms=turnaround_ms
         self.entry_at=None;self.return_ms=0
@@ -42,11 +55,12 @@ class Motion:
         i=self.inputs
         if self.last_peer is None or elapsed(now,self.last_peer)>=1000:return 'peer timeout'
         if i.get('ready') is not True:return 'sensors not ready'
-        for key,lo,hi in [('distance_cm',0,600),('tilt_deg',-180,180),('voltage',0,30),('current_a',-10,10)]:
-            if not number(i.get(key),lo,hi):return 'invalid '+key
-        if abs(i['tilt_deg'])>=self.safety['max_tilt_deg']:return 'tilt limit'
-        if i['voltage']<self.safety['min_voltage'] or abs(i['current_a'])>self.safety['max_current_a']:return 'power limit'
-        if not allow_hazard and i['distance_cm']<self.safety['obstacle_cm']:return 'obstacle'
+        if self.mode=='sensor_guarded':
+            for key,lo,hi in [('distance_cm',0,600),('tilt_deg',-180,180),('voltage',0,30),('current_a',-10,10)]:
+                if not number(i.get(key),lo,hi):return 'invalid '+key
+            if abs(i['tilt_deg'])>=self.safety['max_tilt_deg']:return 'tilt limit'
+            if i['voltage']<self.safety['min_voltage'] or abs(i['current_a'])>self.safety['max_current_a']:return 'power limit'
+            if not allow_hazard and i['distance_cm']<self.safety['obstacle_cm']:return 'obstacle'
         if i.get('hazard') not in (('normal','warning','danger') if allow_hazard else ('normal',)):return 'hazard '+str(i.get('hazard'))
         return None
     def halt(self,reason,phase='idle'):
@@ -65,7 +79,7 @@ class Motion:
         if action=='drive':
             if not self.armed or self.phase!='manual' or self.fault(now):return False
             t=payload.get('throttle');s=payload.get('steering')
-            if not number(t,-.5,.5) or not number(s,-1,1):self.halt('invalid drive');return False
+            if not number(t,-self.manual_limit,self.manual_limit) or not number(s,-1,1):self.halt('invalid drive');return False
             self.manual=(t,s);self.last_drive=now;return True
         if action=='inspect':
             if not self.armed or self.phase!='manual' or self.fault(now):return False
@@ -87,7 +101,7 @@ class Motion:
             if elapsed(now,self.last_drive)>=500:self.halt('command expired');return
             self.throttle,self.steering=self.manual
         elif self.phase=='inspect':
-            if inputs['distance_cm']<self.safety['obstacle_cm']:self.halt('obstacle');return
+            if self.mode=='sensor_guarded' and inputs['distance_cm']<self.safety['obstacle_cm']:self.halt('obstacle');return
             travelled=0 if self.entry_at is None else min(elapsed(now,self.entry_at),self.inspection_ms)
             if inputs['hazard']!='normal':
                 self.return_ms=travelled
@@ -101,7 +115,7 @@ class Motion:
             self.steering=0
         elif self.phase in ('turnaround','ventilate'):
             self.throttle=0;self.steering=0
-            if inputs['distance_cm']<self.safety['obstacle_cm']:self.halt('obstacle');return
+            if self.mode=='sensor_guarded' and inputs['distance_cm']<self.safety['obstacle_cm']:self.halt('obstacle');return
             if self.phase=='turnaround' and inputs['hazard']!='normal':
                 self.phase='ventilate';self.phase_at=now;self.reason='hazard detected'
             pause=5000 if self.phase=='ventilate' else self.turnaround_ms
@@ -113,7 +127,7 @@ class Motion:
             self.throttle=-.2;self.steering=0
             if elapsed(now,self.phase_at)>=self.return_ms:self.halt('inspection complete','finished')
     def snapshot(self):
-        return dict(armed=self.armed,latched=self.latched,throttle=self.throttle,steering=self.steering,phase=self.phase,reason=self.reason,retreat_enabled=self.allow_retreat)
+        return dict(armed=self.armed,latched=self.latched,throttle=self.throttle,steering=self.steering,phase=self.phase,reason=self.reason,retreat_enabled=self.allow_retreat,motion_mode=self.mode,manual_throttle_limit=self.manual_limit)
 
 class Hazard:
     def __init__(self,warmup_ms=60000,gas_warning=30000,gas_danger=45000,temp_warning=35,temp_danger=45):

@@ -31,13 +31,14 @@ the fan: it waits five seconds for ventilation before the shortened reverse.
 This is not mapping or guaranteed return to the starting point. Real retreat
 requires an explicitly confirmed clear rear path; there is no rear range sensor.
 
-On the motion board, `inspection_ms` (default 5000, range 1..120000) and
+On the motion board, `inspection_ms` (default 5000, timed-demo range 1..5000; legacy sensor-guarded range 1..120000) and
 `turnaround_ms` (default 500, range 100..10000) are integer milliseconds in
 `config.local.json`. Reverse requires `allow_clear_path_retreat: true` there.
 Start only after positioning the rover at the entrance of a straight clear mock
 tunnel. Match the duration to that setup; software does not detect the entrance
-or tunnel end. Obstacles, invalid sensors, tilt/power faults, emergency stop and
-loss of board-to-board telemetry stop and disarm the trip. Repeated Start
+or tunnel end. In the selected timed demo, gas/temperature faults, emergency
+stop and lost board telemetry stop/disarm the trip. Obstacle, tilt and power
+protections are available only in legacy sensor-guarded mode with its sensors. Repeated Start
 inspection commands cannot extend an active trip.
 
 ## Architecture
@@ -45,7 +46,7 @@ inspection commands cannot extend an active trip.
 | ESP32 #1 | ESP32 #2 |
 | --- | --- |
 | Rear motors and steering servo | Gas + temperature |
-| Ultrasonic, LSM6DSO, INA219 | Fan + TFT |
+| Explicit timed demo; no motion sensors installed | Fan + optional TFT |
 | Local motion safety + autonomous phases | Wi-Fi AP + dashboard/API |
 
 Versioned UART connects the boards. Manual drive leases expire after 500 ms;
@@ -60,7 +61,9 @@ Start with [hardware design and wiring](docs/hardware.md), then the
 Regular and Reverse TFT Feather templates in `firmware/configs/` contain proposed
 GPIO assignments; the generic example remains unset and all examples remain
 hardware-unconfirmed. The revised build selects TB6612FNG, DS18B20, MQ-2 and
-IRLZ44N. Read the [diagram corrections](docs/diagram-corrections.md) before
+IRLZ44N, with both rear motors in parallel on channel A and STBY tied high.
+The user confirmed no ultrasonic/IMU/INA219; current templates explicitly select
+a timed demo with no obstacle, tilt or battery/current sensing. Read the [diagram corrections](docs/diagram-corrections.md) before
 soldering. Physical gas thresholds remain unset pending calibration; legacy
 simulation thresholds are demonstration values.
 
@@ -84,7 +87,7 @@ python3 tools/configure_board.py motion adafruit_feather_esp32s3_tft /tmp/hazmat
 5. Connect to the configured Hazmat-Rover AP, open the address printed on serial,
    and enter the configured operator token. No internet is needed.
 
-Hardware support includes TB6612FNG GPIO-controlled standby and legacy L298N 1kHz PWM with independent polarity/duty caps and
+Hardware support includes TB6612FNG GPIO-controlled standby and legacy L298N 1kHz PWM with legacy independent polarity/duty caps, plus the selected shared-channel parallel drive and
 nonblocking reversal dead time, MG90S 50Hz calibrated/inverted steering, configurable
 fan trigger polarity, analog gas and
 nonblocking DS18B20, legacy TMP36, LSM6DSO-family registers, INA219 shunt/bus measurement and minimal ST7789

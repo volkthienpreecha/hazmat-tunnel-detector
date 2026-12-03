@@ -36,12 +36,11 @@ Open the generated `config.local.json` in Thonny, compare every used GPIO to
 the [variant wiring worksheet](hardware.md), and set `bench_confirmed: true`
 only after that test's power and signals are checked. `hardware_confirmed`
 stays false during independent bench work. Tests validate only their selected
-signals; there is no fake sensor fallback or production safety bypass.
+signals. The selected timed demo explicitly has no obstacle, tilt or power sensing; it never fabricates sensor readings. Legacy sensor-guarded mode retains its real-sensor requirements.
 
 For another bench package on the same board, copy its checked local config
 to the new package's root instead of generating new credentials. Preserve each
-board's own config separately. Set `fan_active_high` only after measuring the
-isolated switch trigger. The revised Hazard template selects DS18B20 with `temp_onewire: 6`; verify external 3.3V power and the 4.7k pull-up to 3.3V. Legacy TMP36 requires an analog sensor and `temp_adc` instead.
+board's own config separately. The diagram selects `fan_active_high: true` for the bare low-side IRLZ44N; verify the gate-drive performance before connecting the fan load. The revised Hazard template selects DS18B20 with `temp_onewire: 6`; verify external 3.3V power and the 4.7k pull-up to 3.3V. Legacy TMP36 requires an analog sensor and `temp_adc` instead.
 Physical gas warmup, divider scale and raw warning/danger thresholds remain `null` until the gas sensor
 and circuit are identified. Raw gas bench reads do not require those values;
 production refuses an unconfirmed warmup/scale.
@@ -111,19 +110,17 @@ mpremote connect /dev/cu.usbmodem2101 soft-reset repl
 Run the commands for the selected test in the board REPL:
 
 ```python
-# Wheels raised; regulated/current-limited VM; TB6612 STBY high tie removed.
-# GPIO14 STBY pull-down fitted and verified; one motor per A/B channel.
+# Wheels raised; verified/current-limited motor rail; STBY hardwired to3.3V.
+# Both rear motors share channel A; no GPIO14 connection to STBY.
 from bringup.motor_test import MotorTest
 motor = MotorTest()          # Both outputs remain disabled.
-motor.pulse('left', 0.15, 300)
-motor.pulse('left', -0.15, 300)
-motor.pulse('right', 0.15, 300)
-motor.pulse('right', -0.15, 300)
+motor.pulse('both', 0.15, 300)   # Both parallel rear motors.
+motor.pulse('both', -0.15, 300)
 motor.stop()
 ```
 
 Pulses are at most 2 seconds and ±0.2 throttle. Exceptions and Ctrl-C attempt
-to stop both motors. Record `motor_left_inverted` and `motor_right_inverted` so
+to stop both motors. Record `motor_inverted` for the parallel group so
 positive means physical forward. Verify dead time on a scope if available.
 
 ```python
@@ -158,12 +155,11 @@ sensor.read('temperature')  # DS18B20 starts conversion; temperature_c is None i
 sleep_ms(800)              # Bench REPL only; production conversion never sleeps here.
 sensor.read('temperature')  # Completed conversion.
 # A gap over 2s restarts conversion; repeat this timed pair after a pause.
-sensor.read('ultrasonic')   # Select only connected sensors for this board.
-sensor.read('imu')
-sensor.read('power')
+# The diagram-only build has no ultrasonic/IMU/INA219.
+# Read those only in a separately wired legacy sensor-guarded build.
 ```
 
-Do not run all five reads unless all five are physically connected/configured.
+Only read sensors that are physically connected/configured.
 Rail ADC readings produce a production fault; a floating disconnected analog
 input can still look plausible. Proper bias/protection and a bench disconnect
 test are needed. `gas_adc_scale` documents the divider; it does not establish
@@ -207,7 +203,7 @@ python3 tools/package_firmware.py hazard /tmp/hazmat-hazard-production
 ```
 
 Copy each board's calibrated private config into its production package. Verify
-all required sensors, wiring, gas thresholds, fan polarity and power conditions;
+the actual diagram wiring, gas thresholds, fan gate drive and power conditions; Motion also requires explicit `timed_demo_confirmed` acknowledging absent obstacle/tilt/power sensing;
 then set `hardware_confirmed: true`, leaving retreat false. Upload `boot.py`,
 `shared/`, config and `main.py`; Hazard also needs root `gateway.py` and
 `dashboard/`. Use the same Thonny process or these additional Hazard commands:
