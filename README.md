@@ -8,7 +8,7 @@ controller applications and a two-node UART simulator.
 Requires Python 3.9+; the simulator has no Python package dependencies.
 
 ```sh
-python3 -m simulator.server
+python3 -m simulator.server --timed-demo
 ```
 
 Open [the local dashboard](http://127.0.0.1:8080). Enter operator token

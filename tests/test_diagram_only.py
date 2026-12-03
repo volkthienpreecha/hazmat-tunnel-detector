@@ -131,5 +131,33 @@ class DiagramOnlyTests(unittest.TestCase):
         self.assertEqual(set(machine.pins),{5,9,10})
         self.assertTrue(all(pin.level==0 for pin in machine.pins.values()))
 
+    def test_shared_layout_requires_explicit_hardwired_standby_before_gpio(self):
+        for standby in (None,'gpio'):
+            c=diagram_config();c['pins']['motor_standby']=14
+            if standby is None:del c['motor_standby_mode']
+            else:c['motor_standby_mode']=standby
+            machine=FakeMachine()
+            with self.subTest(standby=standby):
+                with self.assertRaises(ValueError):MotorBank(c,machine)
+                self.assertEqual(machine.events,[])
+
+    def test_incompatible_motor_settings_and_zero_demo_deadtime_are_rejected(self):
+        for key,value in (('motor_left_pwm_limit',.01),('motor_right_pwm_limit',.1),('motor_left_inverted',True),('motor_right_inverted',False),('motor_reversal_dead_ms',0)):
+            c=diagram_config();c[key]=value;machine=FakeMachine()
+            with self.subTest(key=key):
+                with self.assertRaises(ValueError):MotorBank(c,machine)
+                self.assertEqual(machine.events,[])
+
+    def test_unknown_capabilities_cannot_arm_but_can_stop(self):
+        for mode in (None,'unknown'):
+            sim=Simulation(timed_demo=True)
+            for now in range(0,1501,20):sim.step(now)
+            sim.gateway.motion['motion_mode']=mode
+            headers={'x-operator-token':'demo-token','x-operator-session':'tester','x-command-seq':'0'}
+            response=sim.gateway.command(1500,headers,'arm',{})
+            with self.subTest(mode=mode):self.assertIn('error',response)
+            headers['x-command-seq']='1'
+            self.assertTrue(sim.gateway.command(1500,headers,'stop',{}).get('queued'))
+
 
 if __name__=='__main__':unittest.main()

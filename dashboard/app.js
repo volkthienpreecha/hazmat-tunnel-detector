@@ -6,7 +6,8 @@ let token='',state=null,received=0,pollBusy=false,driveBusy=false,held=null,hold
 const session=Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('');
 const format=(v,suffix='',digits=1)=>typeof v==='number'&&Number.isFinite(v)?v.toFixed(digits)+suffix:'—';
 const fresh=()=>state&&performance.now()-received<1000&&state.connected&&state.local_age_ms!==null&&state.local_age_ms<500;
-const manualReady=()=>token&&fresh()&&state.hazard==='normal'&&state.motion.armed&&state.motion.phase==='manual'&&!state.motion.latched;
+const capabilitiesKnown=()=>state&&['sensor_guarded','timed_demo'].includes(state.motion_mode);
+const manualReady=()=>token&&fresh()&&capabilitiesKnown()&&state.hazard==='normal'&&state.motion.armed&&state.motion.phase==='manual'&&!state.motion.latched;
 async function post(path,obj){
   const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),700);
   try{
@@ -82,10 +83,10 @@ function render(){
   $('voltage').textContent=format(state.sensors.voltage,' V',2);$('current').textContent=format(state.sensors.current_a,' A',2);
   if(demo)for(const id of ['distance','tilt','voltage','current'])$(id).textContent='Not installed';
   $('throttle').textContent=live?format(motion.throttle*100,'%',0):'Unknown';$('throttle').dataset.value=live?motion.throttle:0;
-  const normal=live&&state.hazard==='normal'&&!motion.latched;
+  const normal=live&&capabilitiesKnown()&&state.hazard==='normal'&&!motion.latched;
   $('arm').disabled=!token||!normal||motion.armed;
   $('inspect').disabled=!token||!normal||!motion.armed||motion.phase!=='manual';
-  $('reset').disabled=!token||!live||state.hazard!=='normal';
+  $('reset').disabled=!token||!live||!capabilitiesKnown()||state.hazard!=='normal';
   document.querySelectorAll('.drive').forEach(b=>b.disabled=!manualReady());
   $('control-status').textContent=!token?'Locked':motion.armed?'Armed':'Disarmed';
   $('retreat-note').textContent=state.retreat_enabled===true?'Timed reverse exit enabled · keep the rear path clear':state.retreat_enabled===false?'Reverse exit disabled · rover finishes stopped':'Reverse exit setting unknown · awaiting motion board';

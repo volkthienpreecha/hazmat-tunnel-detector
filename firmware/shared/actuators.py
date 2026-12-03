@@ -15,6 +15,8 @@ def motor_prefix(side): return 'motor_' if side == 'drive' else 'motor_' + side 
 
 def motor_pin_names(c):
     sides = motor_sides(c)
+    if sides == ('drive',) and c.get('motor_standby_mode') != 'hardwired_high':
+        raise ValueError('diagram shared drive requires explicit hardwired_high standby; no standby GPIO')
     names = tuple(motor_prefix(side) + suffix for side in sides for suffix in ('pwm','a','b'))
     driver = c.get('motor_driver','L298N')
     standby = c.get('motor_standby_mode','gpio' if driver == 'TB6612FNG' else 'none')
@@ -33,6 +35,8 @@ def validate_motors(c):
     if any(key.startswith('motor_') and key not in names and value is not None for key,value in c.get('pins',{}).items()):
         raise ValueError('motor pins conflict with selected layout/standby wiring')
     validate_pins(c, names)
+    incompatible = ('motor_left_inverted','motor_right_inverted','motor_left_pwm_limit','motor_right_pwm_limit') if motor_sides(c) == ('drive',) else ('motor_inverted','motor_pwm_limit')
+    if any(key in c for key in incompatible): raise ValueError('motor settings belong to a different layout')
     for side in motor_sides(c):
         prefix = motor_prefix(side)
         if type(c.get(prefix + 'inverted', False)) is not bool:
@@ -41,6 +45,8 @@ def validate_motors(c):
             raise ValueError('motor PWM limit must be .01..0.5')
     dead = c.get('motor_reversal_dead_ms', 100)
     if type(dead) is not int or not 0 <= dead <= 1000: raise ValueError('invalid reversal dead time')
+    if (motor_sides(c) == ('drive',) or c.get('motion_mode') == 'timed_demo') and dead < 100:
+        raise ValueError('diagram demo requires at least 100ms reversal dead time')
 
 
 def validate_servo(c):

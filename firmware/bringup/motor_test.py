@@ -1,4 +1,4 @@
-"""REPL: test=MotorTest(); test.pulse('left', .15, 300); test.stop()."""
+"""REPL: test=MotorTest(); test.pulse('both', .15, 300); test.stop()."""
 from .common import environment, confirm, duration, number, elapsed, MotorBank, motor_pin_names
 
 

@@ -33,7 +33,7 @@ class Gateway:
             self.peer.send('telemetry',{'hazard':self.hazard.level});self.last_send=now
         state=(self.hazard.level,self.motion.get('phase'),self.motion.get('reason'))
         if state!=self.previous:self.event(' / '.join(str(x) for x in state));self.previous=state
-    def healthy(self):return self.motion_at is not None and elapsed(self.now,self.motion_at)<1000 and self.hazard.level=='normal'
+    def healthy(self):return self.motion_at is not None and elapsed(self.now,self.motion_at)<1000 and self.hazard.level=='normal' and self.motion.get('motion_mode') in ('sensor_guarded','timed_demo')
     def command(self,now,headers,action,payload):
         self.now=now
         if headers.get('x-operator-token')!=self.config['operator_token']:return {'error':'unauthorized'}

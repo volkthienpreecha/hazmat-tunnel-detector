@@ -24,6 +24,15 @@ await page.request.post(baseURL+'/api/scenario',{headers:{'X-Operator-Token':'de
 await page.waitForTimeout(5000);
 await page.getByLabel('Operator token').fill('demo-token');
 await page.getByRole('button',{name:'Connect controls',exact:true}).click();
+// Unknown capabilities must keep all motion-producing controls locked.
+const unknownMode={...initialState,motion_mode:null,connected:true,local_age_ms:0,peer_age_ms:0,hazard:'normal',motion:{...initialState.motion,motion_mode:null,armed:false}};
+await page.route('**/api/state',route=>route.fulfill({json:unknownMode}));
+await page.waitForFunction(()=>document.querySelector('#motion-capabilities').textContent.includes('unknown'));
+assert(await page.locator('#arm').isDisabled(),'unknown motion mode must prevent arming');
+assert(await page.locator('.forward').isDisabled(),'unknown motion mode must prevent drive');
+assert(await page.locator('#stop').isEnabled(),'unknown mode must leave emergency stop available');
+await page.unroute('**/api/state');
+await page.waitForFunction(()=>!document.querySelector('#motion-capabilities').textContent.includes('unknown'));
 await page.getByRole('button',{name:'Reset stop',exact:true}).click();
 await page.waitForTimeout(250);
 await page.getByRole('button',{name:'Arm rover',exact:true}).click();
