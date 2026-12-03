@@ -28,7 +28,8 @@
     "motor_right_b": 12,
     "servo": 18,
     "trig": 17,
-    "echo": 16
+    "echo": 16,
+    "motor_standby": 14
   },
   "display": {
     "enabled": false,
@@ -64,5 +65,6 @@
     "max_current_a": 3,
     "obstacle_cm": 25,
     "max_tilt_deg": 30
-  }
+  },
+  "motor_driver": "TB6612FNG"
 }

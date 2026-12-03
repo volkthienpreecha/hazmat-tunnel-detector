@@ -41,9 +41,8 @@ signals; there is no fake sensor fallback or production safety bypass.
 For another bench package on the same board, copy its checked local config
 to the new package's root instead of generating new credentials. Preserve each
 board's own config separately. Set `fan_active_high` only after measuring the
-isolated switch trigger. Confirm `temperature_model` before selecting TMP36
-conversion; other temperature models require a matching driver.
-Physical gas warmup and divider scale also remain `null` until the gas sensor
+isolated switch trigger. The revised Hazard template selects DS18B20 with `temp_onewire: 6`; verify external 3.3V power and the 4.7k pull-up to 3.3V. Legacy TMP36 requires an analog sensor and `temp_adc` instead.
+Physical gas warmup, divider scale and raw warning/danger thresholds remain `null` until the gas sensor
 and circuit are identified. Raw gas bench reads do not require those values;
 production refuses an unconfirmed warmup/scale.
 
@@ -152,7 +151,9 @@ fan.off()
 from bringup.sensor_test import SensorTest
 sensor = SensorTest()
 sensor.read('gas')          # gas_raw and gas_uv (ADC-pin voltage, when supported).
-sensor.read('temperature')  # TMP36 only; requires confirmed temperature_model.
+sensor.read('temperature')  # DS18B20 starts conversion; temperature_c is None initially.
+# Wait at least 750ms, then issue the same read again; no loop-blocking delay in firmware.
+sensor.read('temperature')  # Completed conversion; repeat to check updates/faults.
 sensor.read('ultrasonic')   # Select only connected sensors for this board.
 sensor.read('imu')
 sensor.read('power')

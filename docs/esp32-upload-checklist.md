@@ -1,8 +1,8 @@
 # Two-ESP32 configuration and upload checklist
 
-Updated 2026-12-02 for the selected L298N/MG90S/fan hardware. Follow
+Updated 2026-12-02 for the revised TB6612FNG/DS18B20/MQ-2/IRLZ44N hardware. Follow
 [bringup.md](bringup.md) for exact package, private-config, backup, Thonny and
-mpremote commands, and [hardware.md](hardware.md) for pin-to-pin wiring.
+mpremote commands, [diagram-corrections.md](diagram-corrections.md) for changes before soldering, and [hardware.md](hardware.md) for pin-to-pin wiring.
 
 ## 1. Assign and identify boards
 

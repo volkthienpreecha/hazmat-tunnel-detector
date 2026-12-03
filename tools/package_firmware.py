@@ -5,7 +5,7 @@ import pathlib
 import shutil
 
 TESTS = ('blink','motor_test','servo_test','fan_test','sensor_test','uart_test','wifi_test')
-SHARED = ('__init__','protocol','control','boards','actuators','sensors','hardware',
+SHARED = ('__init__','protocol','control','boards','actuators','sensors','temperature','hardware',
           'runtime','http','display','wifi','apps')
 BOARDS = ('adafruit_feather_esp32s3_tft','adafruit_feather_esp32s3_reverse_tft')
 

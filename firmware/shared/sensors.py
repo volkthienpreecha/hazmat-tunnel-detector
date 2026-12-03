@@ -16,6 +16,7 @@ class SensorReader:
         self.c, self.machine, self.clock = c, machine, clock
         self.adcs = {}; self.i2c = None; self.imu_ready = False; self.power_ready = False
         self.trig = None; self.echo = None
+        self.temperature = None
 
     def adc(self, name):
         validate_pins(self.c, (name,))
@@ -40,7 +41,12 @@ class SensorReader:
             adc = self.adc('gas_adc')
             return dict(gas_raw=adc.read_u16(), gas_uv=adc.read_uv() if hasattr(adc, 'read_uv') else None)
         if name == 'temperature':
-            if self.c.get('temperature_model') != 'TMP36': raise ValueError('confirm TMP36 sensor before temperature conversion')
+            if self.c.get('temperature_model') == 'DS18B20':
+                if self.temperature is None:
+                    from .temperature import DS18B20Reader
+                    self.temperature = DS18B20Reader(self.c, self.machine, self.clock)
+                return dict(temperature_c=self.temperature.read())
+            if self.c.get('temperature_model') != 'TMP36': raise ValueError('select DS18B20 or TMP36 temperature sensor')
             adc = self.adc('temp_adc')
             return dict(temperature_c=tmp36_c(adc.read_uv()))
         if name == 'ultrasonic':

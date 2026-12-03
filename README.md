@@ -59,8 +59,10 @@ Start with [hardware design and wiring](docs/hardware.md), then the
 [independent bring-up guide](docs/bringup.md) and [bench checklist](docs/bench-test.md).
 Regular and Reverse TFT Feather templates in `firmware/configs/` contain proposed
 GPIO assignments; the generic example remains unset and all examples remain
-hardware-unconfirmed. Only the TMP36 analog temperature
-conversion is implemented; gas thresholds are raw ADC demo values.
+hardware-unconfirmed. The revised build selects TB6612FNG, DS18B20, MQ-2 and
+IRLZ44N. Read the [diagram corrections](docs/diagram-corrections.md) before
+soldering. Physical gas thresholds remain unset pending calibration; legacy
+simulation thresholds are demonstration values.
 
 1. Install an appropriate official MicroPython ESP32-S3 image for the exact board.
 2. Choose the exact regular/reverse profile and create separate private configs
@@ -82,10 +84,10 @@ python3 tools/configure_board.py motion adafruit_feather_esp32s3_tft /tmp/hazmat
 5. Connect to the configured Hazmat-Rover AP, open the address printed on serial,
    and enter the configured operator token. No internet is needed.
 
-Hardware support includes L298N 1kHz PWM with independent polarity/duty caps and
+Hardware support includes TB6612FNG GPIO-controlled standby and legacy L298N 1kHz PWM with independent polarity/duty caps and
 nonblocking reversal dead time, MG90S 50Hz calibrated/inverted steering, configurable
 fan trigger polarity, analog gas and
-TMP36, LSM6DSO-family registers, INA219 shunt/bus measurement and minimal ST7789
+nonblocking DS18B20, legacy TMP36, LSM6DSO-family registers, INA219 shunt/bus measurement and minimal ST7789
 text output. These have **not been exercised on physical boards**. Exact GPIO,
 ADC voltage accuracy, ultrasonic protocol, display offsets, RF range, watchdog
 and MicroPython API compatibility require bench verification. Do not connect

@@ -6,6 +6,7 @@ class MotorTest:
     def __init__(self, c=None, machine=None, clock=None):
         c, machine, self.clock = environment(c, machine, clock)
         names = tuple('motor_' + side + '_' + suffix for side in ('left', 'right') for suffix in ('pwm', 'a', 'b'))
+        if c.get('motor_driver', 'L298N') == 'TB6612FNG': names += ('motor_standby',)
         confirm(c, names); self.motors = MotorBank(c, machine)
 
     def stop(self):

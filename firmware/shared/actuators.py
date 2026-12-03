@@ -1,8 +1,14 @@
-"""L298N, MG90S and switched fan adapters. Importing never touches hardware."""
+"""TB6612FNG/L298N, steering and switched fan adapters; inert on import."""
 from .control import number, elapsed
+from .boards import validate_pins
 
 
 def validate_motors(c):
+    driver = c.get('motor_driver', 'L298N')
+    if driver not in ('L298N', 'TB6612FNG'): raise ValueError('unsupported motor driver')
+    if driver == 'TB6612FNG':
+        names = tuple('motor_' + side + '_' + suffix for side in ('left','right') for suffix in ('pwm','a','b'))
+        validate_pins(c, names + ('motor_standby',))
     for side in ('left', 'right'):
         if type(c.get('motor_' + side + '_inverted', False)) is not bool:
             raise ValueError('motor polarity must be boolean')
@@ -72,8 +78,11 @@ class MotorBank:
         validate_motors(c)
         self.channels = {}; self.enables = []; self.pwms = []
         self.faulted = False; self.machine = machine; self.enable_gpios = []
+        self.standby = None
         pins = c['pins']; P = machine.Pin
         try:
+            if c.get('motor_driver', 'L298N') == 'TB6612FNG':
+                self.standby = P(pins['motor_standby'], P.OUT, value=0)
             # Both EN pins are driven low before either channel is configured.
             for side in ('left', 'right'):
                 self.enable_gpios.append(pins['motor_' + side + '_pwm'])
@@ -96,10 +105,15 @@ class MotorBank:
             for name, channel in self.channels.items():
                 channel.request(throttle if side is None or name == side else 0, now)
                 if channel.failed: raise OSError('motor stop failed')
+            if self.standby is not None:
+                self.standby.value(int(any(channel.sign for channel in self.channels.values())))
         except BaseException:
             self.stop(now); raise
 
     def stop(self, now):
+        if self.standby is not None:
+            try: self.standby.value(0)
+            except BaseException: self.faulted = True
         # Attempt every enable, even if one peripheral has failed.
         for channel in self.channels.values():
             try: channel.stop(now)

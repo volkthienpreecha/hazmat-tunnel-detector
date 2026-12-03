@@ -20,6 +20,10 @@ def validate_config(c):
     if c.get('hardware_confirmed') is not True: raise ValueError('confirm board, pinout and power design first')
     profile(c)
     required = MOTION_PINS if role == 'motion' else HAZARD_PINS
+    if role == 'motion' and c.get('motor_driver', 'L298N') == 'TB6612FNG':
+        required += ('motor_standby',)
+    if role == 'hazard' and c.get('temperature_model') == 'DS18B20':
+        required = ('uart_tx','uart_rx','gas_adc','temp_onewire','fan')
     pins = c.get('pins', {})
     allowed = required + ('i2c_power',)
     if any(k not in allowed and v is not None for k,v in pins.items()): raise ValueError('GPIO assigned to an unrelated role')
@@ -27,7 +31,7 @@ def validate_config(c):
     if pins.get('i2c_power') is not None: names.append('i2c_power')
     validate_pins(c, names); validate_display(c); validate_actuators(c)
     if role == 'hazard':
-        if c.get('temperature_model') != 'TMP36': raise ValueError('only explicitly selected TMP36 is supported')
+        if c.get('temperature_model') not in ('TMP36','DS18B20'): raise ValueError('select TMP36 or DS18B20 explicitly')
         if not number(c.get('gas_warmup_ms'),0,86400000) or not number(c.get('gas_adc_scale'),.1,100): raise ValueError('gas warmup and divider scale required')
         warning, danger = c.get('gas_warning_raw',30000), c.get('gas_danger_raw',45000)
         if not number(warning,1,65534) or not number(danger,1,65534) or warning >= danger: raise ValueError('gas thresholds must satisfy 0 < warning < danger < 65535')
@@ -49,7 +53,7 @@ class Hardware:
             if c['role'] == 'motion':
                 self.sensors.read('imu'); self.sensors.read('power')
             else:
-                self.sensors.adc('gas_adc'); self.sensors.adc('temp_adc')
+                self.sensors.adc('gas_adc'); self.sensors.read('temperature')
         except BaseException:
             self.safe(); raise
 

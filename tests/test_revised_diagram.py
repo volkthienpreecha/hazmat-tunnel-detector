@@ -1,0 +1,142 @@
+import json
+import pathlib
+import sys
+import types
+import unittest
+from unittest.mock import patch
+
+from hardware_fakes import config, FakeMachine, Clock
+from firmware.shared.actuators import MotorBank
+from firmware.shared.hardware import validate_config, Hardware
+from firmware.shared.sensors import SensorReader
+from firmware.shared.control import Hazard
+from firmware.bringup.motor_test import MotorTest
+
+
+def tb_config():
+    c = config(); c['motor_driver'] = 'TB6612FNG'; c['pins']['motor_standby'] = 14
+    return c
+
+
+def ds_config():
+    c = config('hazard'); c['temperature_model'] = 'DS18B20'
+    c['pins']['temp_onewire'] = c['pins'].pop('temp_adc')
+    return c
+
+
+class FakeDS:
+    def __init__(self):
+        self.roms = [bytes([0x28]) + bytes(7)]; self.conversions = 0
+        self.value = 24.5; self.error = None
+    def scan(self): return self.roms
+    def convert_temp(self):
+        if self.error: raise self.error
+        self.conversions += 1
+    def read_temp(self, rom):
+        if self.error: raise self.error
+        return self.value
+
+
+class RevisedDiagramTests(unittest.TestCase):
+    def ds_reader(self, now=0):
+        driver = FakeDS(); clock = Clock(now); machine = FakeMachine()
+        modules = dict(onewire=types.SimpleNamespace(OneWire=lambda pin: pin),
+                       ds18x20=types.SimpleNamespace(DS18X20=lambda wire: driver))
+        context = patch.dict(sys.modules, modules); context.start(); self.addCleanup(context.stop)
+        return SensorReader(ds_config(), machine, clock), driver, clock
+
+    def test_standby_is_low_before_pwm_and_on_stop_or_failure(self):
+        machine = FakeMachine(); motors = MotorBank(tb_config(), machine)
+        self.assertEqual(machine.events[0], ('pin', 14, 0))
+        motors.request(.2, 0); self.assertEqual(machine.pins[14].level, 1)
+        motors.stop(1); self.assertEqual(machine.pins[14].level, 0)
+        motors.request(-.2, 2); self.assertEqual(machine.pins[14].level, 0)
+        motors.request(-.2, 101); self.assertEqual(machine.pins[14].level, 1)
+        machine.pwms[5].broken_duty = True
+        with self.assertRaises(OSError): motors.request(.2, 102)
+        self.assertEqual(machine.pins[14].level, 0)
+        self.assertTrue(motors.faulted)
+
+    def test_standby_setup_failure_and_config_pin_checks(self):
+        machine = FakeMachine(); machine.fail_pwm_at = 2
+        with self.assertRaises(OSError): MotorBank(tb_config(), machine)
+        self.assertEqual(machine.pins[14].level, 0)
+        for gpio in (None, 19, 25, 26, 5):
+            c = tb_config(); c['pins']['motor_standby'] = gpio
+            with self.subTest(gpio=gpio), self.assertRaises(ValueError): validate_config(c)
+        validate_config(tb_config()); validate_config(ds_config())
+        validate_config(config()); validate_config(config('hazard'))
+
+    def test_ds_conversion_is_nonblocking_cached_and_wrap_safe(self):
+        reader, driver, clock = self.ds_reader((1 << 30) - 100)
+        start = clock.now
+        self.assertIsNone(reader.read('temperature')['temperature_c'])
+        self.assertEqual(clock.now, start); self.assertEqual(driver.conversions, 1)
+        clock.sleep_ms(749); self.assertIsNone(reader.read('temperature')['temperature_c'])
+        clock.sleep_ms(1); self.assertEqual(reader.read('temperature')['temperature_c'], 24.5)
+        self.assertEqual(driver.conversions, 2)
+        clock.sleep_ms(100); self.assertEqual(reader.read('temperature')['temperature_c'], 24.5)
+
+    def test_ds_does_not_accept_stale_conversion_or_reuse_faulted_cache(self):
+        reader, driver, clock = self.ds_reader()
+        reader.read('temperature'); clock.sleep_ms(750); reader.read('temperature')
+        clock.sleep_ms(2100)
+        self.assertIsNone(reader.read('temperature')['temperature_c'])
+        clock.sleep_ms(750); driver.error = OSError('CRC error')
+        with self.assertRaises(OSError): reader.read('temperature')
+        driver.error = None
+        self.assertIsNone(reader.read('temperature')['temperature_c'])
+
+    def test_ds_wait_starts_after_conversion_command_and_fault_keeps_fan_on(self):
+        reader, driver, clock = self.ds_reader()
+        command = driver.convert_temp
+        def slow_command():
+            clock.sleep_ms(30); command()
+        driver.convert_temp = slow_command
+        hazard = Hazard(warmup_ms=0)
+        pending = reader.read('temperature')['temperature_c']
+        hazard.update(clock.ticks_ms(), 12000, pending)
+        self.assertEqual(hazard.level, 'fault'); self.assertTrue(hazard.fan)
+        clock.sleep_ms(720)
+        self.assertIsNone(reader.read('temperature')['temperature_c'])
+        clock.sleep_ms(30)
+        hazard.update(clock.ticks_ms(), 12000, reader.read('temperature')['temperature_c'])
+        self.assertEqual(hazard.level, 'normal'); self.assertFalse(hazard.fan)
+
+    def test_tb_standalone_bench_uses_standby_and_stops(self):
+        c = tb_config(); c['pins'] = {k:v for k,v in c['pins'].items() if k.startswith('motor_')}
+        machine = FakeMachine(); test = MotorTest(c, machine, Clock())
+        self.assertEqual(machine.pins[14].level, 0)
+        test.pulse('left', .15, 100)
+        self.assertIn(('pin',14,1), machine.events)
+        self.assertEqual(machine.pins[14].level, 0)
+
+    def test_ds_missing_ambiguous_wrong_family_and_invalid_temperatures_fault(self):
+        for roms in ([], [bytes([0x10])+bytes(7)], [bytes([0x28])+bytes(7)] * 2):
+            reader, driver, clock = self.ds_reader(); driver.roms = roms
+            with self.subTest(roms=roms), self.assertRaises(ValueError): reader.read('temperature')
+        for value in (85, -127, float('nan'), 126):
+            reader, driver, clock = self.ds_reader(); reader.read('temperature')
+            clock.sleep_ms(750); driver.value = value
+            with self.subTest(value=value), self.assertRaises(ValueError): reader.read('temperature')
+
+    def test_physical_templates_select_correct_devices_but_require_calibration(self):
+        folder = pathlib.Path(__file__).resolve().parents[1] / 'firmware/configs'
+        for path in folder.glob('*.json'):
+            c = json.loads(path.read_text())
+            self.assertIs(c['hardware_confirmed'], False)
+            if c['role'] == 'motion':
+                self.assertEqual(c['motor_driver'], 'TB6612FNG')
+                self.assertEqual(c['pins']['motor_standby'], 14)
+                c['hardware_confirmed'] = True; validate_config(c)
+            else:
+                self.assertEqual(c['temperature_model'], 'DS18B20')
+                self.assertEqual(c['gas_model'], 'MQ-2')
+                self.assertEqual(c['pins']['temp_onewire'], 6)
+                for key in ('gas_warning_raw','gas_danger_raw','gas_warmup_ms','gas_adc_scale','fan_active_high'):
+                    self.assertIsNone(c[key])
+                c['hardware_confirmed'] = True
+                with self.assertRaises(ValueError): Hardware(c, FakeMachine(), Clock())
+
+
+if __name__ == '__main__': unittest.main()

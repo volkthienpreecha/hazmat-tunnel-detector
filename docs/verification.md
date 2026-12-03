@@ -1,3 +1,16 @@
+# Verification record
+
+## 2026-12-02 revised diagram integration
+
+Supersedes the previous physical inventory for the new build. See `docs/superpowers/specs/2026-12-02-revised-diagram-spec.md` and `docs/diagram-corrections.md`.
+
+- `python3 -m unittest discover -s tests -q`: 83 tests passing before final review. New tests were observed failing before implementation for TB6612 standby and DS18B20 conversion, including a regression proving the 750ms wait starts after the conversion command completes.
+- Adapter tests cover standby low before PWM setup, stop/fault/setup cleanup, reversal dead time, independent bounded bench operation, strict standby pin validation, DS conversion across tick rollover, cached in-flight values, stale conversion restart, CRC/error cache invalidation, missing/multiple/wrong-family probes, invalid/power-up temperature values and fan-on during pending temperature.
+- Both board variants' revised public templates select TB6612FNG or DS18B20/MQ-2, retain false confirmation flags and require measured gas calibration and fan polarity. Legacy L298N/TMP36 tests remain green.
+- Built and inspected nine packages in ignored `artifacts/revised-diagram-20261202`: motion, hazard and seven independent bench scripts. Each includes the new temperature module, has no private config and retains the template gates. Older artifacts are not updated and must not be treated as this build.
+- Python compilation of firmware/tools, dashboard JavaScript syntax and `git diff --check` passed. Dashboard behavior is unchanged; this change does not repeat the earlier browser evidence as a new result.
+- No USB upload, physical actuation, electrical measurement, calibration, solder inspection or real hardware validation was performed. Exact board revisions, motor/current and gate-drive suitability, module supply/transient behavior and required safety sensor availability still need the bench checklist.
+
 # Software verification record
 
 ## 2026-12-02 selected physical hardware adaptation

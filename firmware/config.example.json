@@ -31,7 +31,9 @@
     "echo": null,
     "gas_adc": null,
     "temp_adc": null,
-    "fan": null
+    "fan": null,
+    "motor_standby": null,
+    "temp_onewire": null
   },
   "display": {
     "enabled": false,
@@ -60,12 +62,13 @@
   "servo_max_us": 1600,
   "servo_inverted": false,
   "fan_active_high": null,
-  "gas_warning_raw": 30000,
-  "gas_danger_raw": 45000,
+  "gas_warning_raw": null,
+  "gas_danger_raw": null,
   "safety": {
     "min_voltage": 6.4,
     "max_current_a": 3,
     "obstacle_cm": 25,
     "max_tilt_deg": 30
-  }
+  },
+  "motor_driver": "UNCONFIRMED"
 }
