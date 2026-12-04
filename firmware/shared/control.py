@@ -1,4 +1,6 @@
 """Pure, deterministic safety and mission logic. Thresholds are demo values."""
+from .demo import timing_profile, timing_request
+
 PERIOD=1<<30
 
 def elapsed(now,then):return (now-then)%PERIOD
@@ -40,13 +42,16 @@ def safety_limits(values=None):
     return limits
 
 class Motion:
-    def __init__(self,allow_retreat=False,inspection_ms=5000,turnaround_ms=500,safety=None,motion_mode='sensor_guarded'):
+    def __init__(self,allow_retreat=False,inspection_ms=5000,turnaround_ms=500,safety=None,motion_mode='sensor_guarded',demo_timing=None):
         validate_mission(allow_retreat,inspection_ms,turnaround_ms)
         if motion_mode not in ('sensor_guarded','timed_demo','hazard_range_guarded'):raise ValueError('invalid motion mode')
         if motion_mode!='sensor_guarded' and inspection_ms>5000:raise ValueError('entry must be at most5000ms')
         self.mode=motion_mode;self.manual_limit=.5 if motion_mode=='sensor_guarded' else .2
         self.safety=safety_limits(safety)
         self.inspection_ms=inspection_ms;self.turnaround_ms=turnaround_ms
+        self.demo_timing=timing_profile(demo_timing,inspection_ms,turnaround_ms)
+        self.demo_run=dict(forward_ms=inspection_ms,dwell_ms=turnaround_ms,return_enabled=allow_retreat)
+        self.now=0
         self.entry_at=None;self.return_ms=0
         self.allow_retreat=allow_retreat;self.armed=False;self.latched=False
         self.throttle=0;self.steering=0;self.phase='idle';self.reason='startup'
@@ -71,6 +76,7 @@ class Motion:
         self.throttle=0;self.steering=0;self.manual=(0,0);self.armed=False;self.phase=phase;self.reason=reason;self.last_drive=None
         self.entry_at=None;self.return_ms=0
     def command(self,now,action,payload):
+        self.now=now
         if action=='stop':self.latched=True;self.halt('emergency stop');return True
         if action=='reset':
             if self.fault(now):return False
@@ -87,12 +93,17 @@ class Motion:
             self.manual=(t,s);self.last_drive=now;return True
         if action=='inspect':
             if not self.armed or self.phase!='manual' or self.fault(now):return False
+            if not isinstance(payload,dict):return False
+            try:
+                run=timing_request(payload,self.demo_timing,self.allow_retreat) if payload else dict(forward_ms=self.inspection_ms,dwell_ms=self.turnaround_ms,return_enabled=self.allow_retreat)
+            except ValueError:return False
+            self.demo_run=run
             self.throttle=0;self.steering=0;self.manual=(0,0);self.last_drive=None
             self.entry_at=None;self.return_ms=0
             self.phase='inspect';self.phase_at=now;self.reason='autonomous inspection';return True
         return False
     def update(self,now,inputs):
-        self.inputs=inputs
+        self.now=now;self.inputs=inputs
         if self.latched:self.halt('emergency stop');return
         mission=self.phase in ('inspect','turnaround','ventilate','retreat')
         # A completed, disarmed mission remains visible during residual gas alarms.
@@ -106,11 +117,11 @@ class Motion:
             self.throttle,self.steering=self.manual
         elif self.phase=='inspect':
             if self.mode=='sensor_guarded' and inputs['distance_cm']<self.safety['obstacle_cm']:self.halt('obstacle');return
-            travelled=0 if self.entry_at is None else min(elapsed(now,self.entry_at),self.inspection_ms)
+            travelled=0 if self.entry_at is None else min(elapsed(now,self.entry_at),self.demo_run['forward_ms'])
             if inputs['hazard']!='normal':
                 self.return_ms=travelled
                 self.phase='ventilate';self.phase_at=now;self.throttle=0;self.reason='hazard detected'
-            elif travelled>=self.inspection_ms:
+            elif travelled>=self.demo_run['forward_ms']:
                 self.return_ms=travelled
                 self.phase='turnaround';self.phase_at=now;self.throttle=0;self.reason='entry time reached'
             else:
@@ -122,16 +133,23 @@ class Motion:
             if self.mode=='sensor_guarded' and inputs['distance_cm']<self.safety['obstacle_cm']:self.halt('obstacle');return
             if self.phase=='turnaround' and inputs['hazard']!='normal':
                 self.phase='ventilate';self.phase_at=now;self.reason='hazard detected'
-            pause=5000 if self.phase=='ventilate' else self.turnaround_ms
+            pause=max(5000,self.demo_run['dwell_ms']) if self.phase=='ventilate' else self.demo_run['dwell_ms']
             if elapsed(now,self.phase_at)>=pause:
-                if not self.allow_retreat:self.halt('retreat path not enabled','finished')
+                if not self.demo_run['return_enabled']:self.halt('retreat path not enabled','finished')
                 elif self.return_ms==0:self.halt('no entry travel','finished')
                 else:self.phase='retreat';self.phase_at=now;self.throttle=-.2;self.reason='timed reverse exit'
         elif self.phase=='retreat':
             self.throttle=-.2;self.steering=0
             if elapsed(now,self.phase_at)>=self.return_ms:self.halt('inspection complete','finished')
     def snapshot(self):
-        return dict(armed=self.armed,latched=self.latched,throttle=self.throttle,steering=self.steering,phase=self.phase,reason=self.reason,retreat_enabled=self.allow_retreat,motion_mode=self.mode,manual_throttle_limit=self.manual_limit)
+        remaining=0
+        if self.armed:
+            if self.phase=='inspect':remaining=self.demo_run['forward_ms']-(elapsed(self.now,self.entry_at) if self.entry_at is not None else 0)
+            elif self.phase in ('turnaround','ventilate'):
+                pause=max(5000,self.demo_run['dwell_ms']) if self.phase=='ventilate' else self.demo_run['dwell_ms']
+                remaining=pause-elapsed(self.now,self.phase_at)
+            elif self.phase=='retreat':remaining=self.return_ms-elapsed(self.now,self.phase_at)
+        return dict(demo_timing=dict(self.demo_timing),demo_run=dict(self.demo_run),phase_remaining_ms=max(0,remaining),armed=self.armed,latched=self.latched,throttle=self.throttle,steering=self.steering,phase=self.phase,reason=self.reason,retreat_enabled=self.allow_retreat,motion_mode=self.mode,manual_throttle_limit=self.manual_limit)
 
 class Hazard:
     def __init__(self,warmup_ms=60000,gas_warning=30000,gas_danger=45000,temp_warning=35,temp_danger=45):

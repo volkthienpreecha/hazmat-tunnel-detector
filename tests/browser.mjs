@@ -59,6 +59,8 @@ assert(await page.locator('.forward').isDisabled(),'unknown motion mode must pre
 assert(await page.locator('#stop').isEnabled(),'unknown mode must leave emergency stop available');
 await page.unroute('**/api/state');
 await page.waitForFunction(()=>!document.querySelector('#motion-capabilities').textContent.includes('unknown'));
+// Return is an explicit per-trip request as well as a board-side capability.
+if(initialState.retreat_enabled)await page.getByLabel('Return after sampling').check();
 await page.getByRole('button',{name:'Reset stop',exact:true}).click();
 await page.waitForTimeout(250);
 await page.getByRole('button',{name:'Arm rover',exact:true}).click();

@@ -36,7 +36,7 @@ async def hazard_main(config=None):
     try:
         hardware = Hardware(c)
         peer=None
-        if c.get('hazard_mode')!='diagnostic':
+        if c.get('hazard_mode')!='diagnostic' or c.get('bench_mode')=='communication_only':
             uart = machine.UART(1, baudrate=115200, tx=c['pins']['uart_tx'], rx=c['pins']['uart_rx'],
                                 timeout=0, timeout_char=0, txbuf=2048, rxbuf=2048)
             peer = Peer(uart, os.urandom(8).hex()); peer.send('hello', {}); peer.flush()

@@ -1,0 +1,13 @@
+# Motion USB bench bring-up
+
+User scope: identify Motion101, back up both boards, explain existing drive, prepare and deploy non-actuating Motion diagnostics, enable safe Hazard communication, exercise production UART framing and acknowledgments, and document later electrical acceptance. Baseline aab0ec1.
+
+Use the existing MicroPython architecture and explicit packaging manifests. Add `bench_mode: "communication_only"` independently of production motion modes. Motion bench startup validates the board/UART pins and false hardware/bench confirmations, initializes only UART, and runs the production Peer transport with a 2s watchdog. Its fixed snapshot is disarmed, zero throttle/steering, outputs disabled. It rejects arm/drive/inspect/reset with negative production-format acknowledgments; stop is acknowledged safely. Peer sessions, sequences, framing, 1s freshness and UART115200 remain intact. No production confirmation is needed or set. Production control/timeouts remain unchanged.
+
+Hazard bench requires its existing diagnostic configuration, samples real sensors exactly as before, and permits UART telemetry plus safe stop probes/acks; HTTP motion commands stay rejected. Its advertised hazard is fault (gas unavailable), never fabricated normal. Default diagnostic mode still skips UART. Motion status can be shown through existing local state; cloud support is assessed separately without assuming a new feed exists.
+
+Provide an explicit `signal_test` bringup package for disconnected motor driver/servo leads only. Construction/import is inert. Bounded calls test PWM5 at1kHz, AIN1=9/AIN2=10 with PWM low, and servo18 at50Hz1400/1500/1600us. Require a per-object explicit disconnected-load acknowledgment, never set hardware/bench confirmation flags. Always clean up PWM/pins on completion, invalid requests, setup errors or interrupts. No automatic signal tests on startup.
+
+Back up private filesystem/configs with per-file SHA256 and device IDs before writes; distinguish application backups from flash image backups. Upload only explicit package files, main last, verify readback hashes. Preserve unrelated course libraries off startup paths. No physical actuation or motor approval. GPIO1TX/2RX, common ground and crossed lines are existing intended wiring, not proof of current connection.
+
+Later deployment requires rated motor voltage, both motors' running/start/stall currents against driver/thermal limits, regulated servo supply under load, fuse and wiring validation. Parallel channelA remains unapproved; dual-channel architecture is available if current requires it. PWM duty does not authorize overvoltage. Report host, device and untested electrical evidence separately.

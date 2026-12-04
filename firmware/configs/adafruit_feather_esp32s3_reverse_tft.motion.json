@@ -44,5 +44,11 @@
   "motor_inverted": false,
   "motor_pwm_limit": 0.5,
   "motion_mode": "timed_demo",
-  "timed_demo_confirmed": false
+  "timed_demo_confirmed": false,
+  "demo_timing": {
+    "forward_ms": 8000,
+    "dwell_ms": 5000,
+    "max_forward_ms": 10000,
+    "max_dwell_ms": 30000
+  }
 }

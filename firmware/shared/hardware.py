@@ -10,6 +10,10 @@ HAZARD_PINS = ('uart_tx','uart_rx','gas_adc','temp_adc','fan')
 def validate_config(c):
     role = c.get('role')
     if role not in ('motion', 'hazard'): raise ValueError('role must be motion or hazard')
+    if 'bench_mode' in c:
+        from .bench import validate_bench
+        validate_bench(c)
+        if role=='motion':return
     if role=='hazard':
         mode=c.get('hazard_mode','production')
         if mode not in ('production','diagnostic'):raise ValueError('invalid Hazard mode')
@@ -21,6 +25,8 @@ def validate_config(c):
     if role == 'motion':
         mode = configured_motion_mode(c)
         validate_mission(c.get('allow_clear_path_retreat',False), c.get('inspection_ms',5000), c.get('turnaround_ms',500))
+        from .demo import timing_profile
+        timing_profile(c.get('demo_timing'),c.get('inspection_ms',5000),c.get('turnaround_ms',500))
         safety_limits(c.get('safety'))
         if not number(c.get('shunt_ohms', .1), .001, 10): raise ValueError('invalid shunt resistance')
         for key, default in (('imu_address', 0x6a), ('power_address', 0x40)):
@@ -52,9 +58,11 @@ class Hardware:
         if machine is None: import machine
         if clock is None: import time as clock
         self.config, self.machine, self.time = c, machine, clock
+        self.motion_bench=c.get('role')=='motion' and c.get('bench_mode')=='communication_only'
         self.motors = None; self.servo = None; self.fan = None
         self.hazard_sensors=None;self.diagnostic=c.get('role')=='hazard' and c.get('hazard_mode')=='diagnostic'
         try:
+            if self.motion_bench:return
             if self.diagnostic:
                 from .diagnostics import HazardSensors
                 self.hazard_sensors=HazardSensors(c,machine,clock);return
@@ -76,6 +84,7 @@ class Hardware:
             self.safe(); raise
 
     def read(self):
+        if self.motion_bench:return dict(motion_sensor_status='not_installed')
         if self.hazard_sensors is not None:return self.hazard_sensors.read()
         if self.config['role'] == 'motion' and self.config.get('motion_mode') in ('timed_demo','hazard_range_guarded'):
             return dict(distance_cm=None,tilt_deg=None,voltage=None,current_a=None,motion_sensor_status='not_installed')
@@ -85,7 +94,7 @@ class Hardware:
         return out
 
     def apply(self, state):
-        if self.diagnostic:return
+        if self.diagnostic or self.motion_bench:return
         try:
             if self.config['role'] == 'hazard': self.fan.set(state['fan']); return
             self.motors.request(state['throttle'], self.time.ticks_ms())

@@ -40,7 +40,7 @@ def load_config():
 
 class MotionNode:
     def __init__(self,c,hardware,peer):
-        self.motion=Motion(c.get('allow_clear_path_retreat',False),c.get('inspection_ms',5000),c.get('turnaround_ms',500),c.get('safety'),configured_motion_mode(c));self.hardware=hardware;self.peer=peer
+        self.motion=Motion(c.get('allow_clear_path_retreat',False),c.get('inspection_ms',5000),c.get('turnaround_ms',500),c.get('safety'),configured_motion_mode(c),c.get('demo_timing'));self.hardware=hardware;self.peer=peer
         self.last_sample=None;self.last_send=None;self.sensors={};self.hazard='fault';self.hazard_at=None
         self.remote_range={};self.range_received=None;self.range_probes={};self.probe_seq=0
     def step(self,now):
@@ -90,7 +90,11 @@ class MotionNode:
 
 async def run_motion(c,hardware,peer):
     import asyncio,time,machine
-    node=MotionNode(c,hardware,peer);watchdog=machine.WDT(timeout=2000)
+    if c.get('bench_mode')=='communication_only':
+        from .bench import MotionBenchNode
+        node=MotionBenchNode(c,peer)
+    else:node=MotionNode(c,hardware,peer)
+    watchdog=machine.WDT(timeout=2000)
     try:
         while True:
             node.step(time.ticks_ms());watchdog.feed();await asyncio.sleep_ms(20)

@@ -9,6 +9,67 @@ const localFresh=()=>state&&performance.now()-received<1000&&typeof state.local_
 const fresh=()=>localFresh()&&state.connected;
 const sensorFresh=(name,limit)=>localFresh()&&state.sensor_status?.[name]?.state==='ok'&&typeof state.sensor_status[name].age_ms==='number'&&state.sensor_status[name].age_ms+state.local_age_ms+performance.now()-received<=limit;
 const capabilitiesKnown=()=>state&&['sensor_guarded','timed_demo','hazard_range_guarded'].includes(state.motion_mode);
+let demoProfileKey=null,demoBeforeRun=null;
+function demoCapability(){
+  const p=state?.motion?.demo_timing;
+  if(!fresh()||state.diagnostic||!capabilitiesKnown()||!p||typeof p!=='object')return null;
+  if(!Number.isInteger(state.peer_age_ms)||state.peer_age_ms<0||state.peer_age_ms+performance.now()-received>=1000)return null;
+  const keys=['forward_ms','dwell_ms','max_forward_ms','max_dwell_ms'];
+  if(Object.keys(p).length!==4||keys.some(k=>!Number.isInteger(p[k])))return null;
+  if(p.max_forward_ms<100||p.max_forward_ms>120000||p.max_dwell_ms<100||p.max_dwell_ms>30000||
+     p.forward_ms<100||p.forward_ms>p.max_forward_ms||p.dwell_ms<100||p.dwell_ms>p.max_dwell_ms)return null;
+  return p;
+}
+function demoDraft(){
+  const p=demoCapability();if(!p)return null;
+  const milliseconds=id=>{const seconds=Number($(id).value),ms=Math.round(seconds*1000);return Number.isFinite(seconds)&&ms/1000===seconds?ms:null};
+  const forward=milliseconds('demo-forward'),dwell=milliseconds('demo-dwell');
+  if(!Number.isInteger(forward)||!Number.isInteger(dwell)||forward<100||forward>p.max_forward_ms||dwell<100||dwell>p.max_dwell_ms)return null;
+  if($('demo-return').checked&&state.retreat_enabled!==true)return null;
+  return {forward_ms:forward,dwell_ms:dwell,return_enabled:$('demo-return').checked};
+}
+function rememberDemoTimes(){
+  const draft=demoDraft();if(!draft)return;
+  try{localStorage.setItem('hazmat-demo-times-v1',JSON.stringify({forward_ms:draft.forward_ms,dwell_ms:draft.dwell_ms}))}catch{}
+}
+const seconds=ms=>(ms/1000).toLocaleString(undefined,{maximumFractionDigits:3});
+function renderDemo(){
+  const p=demoCapability(),motion=state.motion;
+  const active=motion.armed&&['inspect','turnaround','ventilate','retreat'].includes(motion.phase);
+  if(p){
+    const key=JSON.stringify(p);
+    if(key!==demoProfileKey){
+      let saved;try{saved=JSON.parse(localStorage.getItem('hazmat-demo-times-v1'))}catch{}
+      const within=(v,max)=>Number.isInteger(v)&&v>=100&&v<=max;
+      $('demo-forward').value=String((within(saved?.forward_ms,p.max_forward_ms)?saved.forward_ms:p.forward_ms)/1000);
+      $('demo-dwell').value=String((within(saved?.dwell_ms,p.max_dwell_ms)?saved.dwell_ms:p.dwell_ms)/1000);
+      demoProfileKey=key;
+    }
+    $('demo-forward').max=String(p.max_forward_ms/1000);$('demo-dwell').max=String(p.max_dwell_ms/1000);
+  }
+  const accepted=active&&p&&motion.demo_run;
+  const activeRun=accepted&&Number.isInteger(accepted.forward_ms)&&accepted.forward_ms>0&&Number.isInteger(accepted.dwell_ms)&&accepted.dwell_ms>=100&&typeof accepted.return_enabled==='boolean'?accepted:null;
+  if(activeRun){
+    if(!demoBeforeRun)demoBeforeRun={forward:$('demo-forward').value,dwell:$('demo-dwell').value,return_enabled:$('demo-return').checked};
+    $('demo-forward').value=String(activeRun.forward_ms/1000);$('demo-dwell').value=String(activeRun.dwell_ms/1000);$('demo-return').checked=activeRun.return_enabled;
+  }else if(!active&&p&&demoBeforeRun){
+    $('demo-forward').value=demoBeforeRun.forward;$('demo-dwell').value=demoBeforeRun.dwell;$('demo-return').checked=demoBeforeRun.return_enabled;demoBeforeRun=null;
+  }
+  if(!active&&state.retreat_enabled!==true)$('demo-return').checked=false;
+  const locked=!p||active||held!==null||motion.throttle!==0;
+  $('demo-forward').disabled=locked;$('demo-dwell').disabled=locked;
+  $('demo-return').disabled=locked||state.retreat_enabled!==true;
+  $('demo-limits').textContent=p?'Motion limit: '+seconds(p.max_forward_ms)+'s forward · '+seconds(p.max_dwell_ms)+'s sampling':state.diagnostic?'Bench mode: movement is disabled':'Awaiting fresh Motion timing limits';
+  const draft=demoDraft();
+  const sequence=activeRun||draft;
+  $('demo-summary').textContent=sequence?seconds(sequence.forward_ms)+'s forward → '+seconds(sequence.dwell_ms)+'s sampling → '+(sequence.return_enabled?'up to '+seconds(sequence.forward_ms)+'s return':'finish stopped'):p?'Enter times within the Motion limits':'Timing controls require current Motion firmware';
+  if(active&&p){
+    const label={inspect:'Forward',turnaround:'Sampling',ventilate:'Hazard pause',retreat:'Returning'}[motion.phase];
+    const remaining=Number.isInteger(motion.phase_remaining_ms)?Math.max(0,motion.phase_remaining_ms-state.peer_age_ms-(performance.now()-received)):null;
+    $('demo-progress').textContent=label+(remaining===null?'':' · '+(remaining/1000).toFixed(1)+'s remaining')+(accepted?' · running '+seconds(accepted.forward_ms)+'s / '+seconds(accepted.dwell_ms)+'s':'');
+  }else $('demo-progress').textContent=!p?'Demo unavailable':motion.latched?'Emergency stop latched':motion.phase==='finished'?'Demo complete · stopped and disarmed':motion.armed?'Ready · press Start inspection':'Arm when ready to start';
+  return !!draft;
+}
 const manualReady=()=>token&&!state?.diagnostic&&fresh()&&capabilitiesKnown()&&state.hazard==='normal'&&state.motion.armed&&state.motion.phase==='manual'&&!state.motion.latched;
 async function post(path,obj){
   if(state?.diagnostic)throw new Error('Stationary diagnostics: commands disabled');
@@ -62,7 +123,8 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)release()})
 window.addEventListener('pagehide',release);
 $('stop').addEventListener('click',()=>{release();command('stop')});
 $('arm').addEventListener('click',()=>command('arm'));
-$('inspect').addEventListener('click',()=>{release();command('inspect')});
+$('inspect').addEventListener('click',()=>{release();const draft=demoDraft();if(draft){rememberDemoTimes();command('inspect',draft)}else $('command-result').textContent='Enter valid times within the Motion limits'});
+for(const id of ['demo-forward','demo-dwell','demo-return'])$(id).addEventListener('input',()=>{rememberDemoTimes();render()});
 $('reset').addEventListener('click',()=>{release();command('reset')});
 $('connect-form').addEventListener('submit',event=>{event.preventDefault();release();token=$('token').value.trim();$('command-result').textContent=token?'Token set for this tab; arm to request control':'Enter an operator token';render()});
 $('scenario').addEventListener('change',async()=>{release();try{await post('/api/scenario',{scenario:$('scenario').value})}catch(e){$('command-result').textContent=e.message}});
@@ -71,7 +133,8 @@ function render(){
   const live=fresh(),local=localFresh(),motion=state.motion,sim=state.mode==='simulation',demo=state.motion_mode==='timed_demo',diagnostic=state.diagnostic===true,remoteRange=state.motion_mode==='hazard_range_guarded';
   const sensorLabel=name=>{const sample=state.sensor_status?.[name];if(!local)return 'Telemetry stale';if(!sample)return 'Awaiting sensor status';return title(sample.state)+(typeof sample.age_ms==='number'?' · '+Math.round(sample.age_ms+state.local_age_ms+performance.now()-received)+' ms':'')};
   $('mode').textContent=diagnostic?'Hardware / stationary diagnostics':(sim?'Simulation':'Hardware')+(remoteRange?' / Hazard range guarded':demo?' / timed demo':state.motion_mode==='sensor_guarded'?' / sensor guarded':' / awaiting motion mode');
-  $('motion-capabilities').textContent=diagnostic?'Stationary Hazard diagnostics · Motion disconnected · all movement commands disabled':remoteRange?'Front distance from Hazard · no tilt or battery/current sensing · 5s maximum entry, 20% throttle':demo?'Timed demo · no obstacle, tilt or battery/current sensing · 5s maximum entry, 20% throttle':state.motion_mode==='sensor_guarded'?'Sensor guarded · front distance, tilt and power monitoring':'Motion capabilities unknown · awaiting fresh board telemetry';
+  const timingReady=renderDemo();
+  $('motion-capabilities').textContent=diagnostic?'Stationary Hazard diagnostics · Motion disconnected · all movement commands disabled':remoteRange?'Front distance from Hazard · no tilt or battery/current sensing · 20% throttle':demo?'Timed demo · no obstacle, tilt or battery/current sensing · 20% throttle':state.motion_mode==='sensor_guarded'?'Sensor guarded · front distance, tilt and power monitoring':'Motion capabilities unknown · awaiting fresh board telemetry';
   $('simulation').hidden=!sim;$('token-help').textContent=diagnostic?'Sensor testing only; controls are disabled':sim?'Simulator token: demo-token':'Use your configured operator token';
   for(const option of $('scenario').options)if(['obstacle','tilt','power'].includes(option.value))option.disabled=demo;
   $('link-label').textContent=diagnostic?(local?'Hazard live · Motion isolated':'Hazard telemetry stale'):(live?'Link active':'Link stale');
@@ -101,7 +164,7 @@ function render(){
   $('throttle').textContent=live?format(motion.throttle*100,'%',0):'Unknown';$('throttle').dataset.value=live?motion.throttle:0;
   const normal=!diagnostic&&live&&capabilitiesKnown()&&state.hazard==='normal'&&!motion.latched;
   $('arm').disabled=!token||!normal||motion.armed;
-  $('inspect').disabled=!token||!normal||!motion.armed||motion.phase!=='manual';
+  $('inspect').disabled=!token||!normal||!motion.armed||motion.phase!=='manual'||!timingReady;
   $('stop').disabled=diagnostic;
   $('token').disabled=diagnostic;$('connect').disabled=diagnostic;
   $('reset').disabled=diagnostic||!token||!live||!capabilitiesKnown()||state.hazard!=='normal';

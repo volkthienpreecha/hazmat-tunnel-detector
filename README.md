@@ -136,3 +136,11 @@ Design craft informed by [Unslop](https://github.com/heydamir/unslop) by Damir
 Sokolovsky (CC BY 4.0), and [Apple Materials guidance](https://developer.apple.com/design/human-interface-guidelines/materials).
 
 For optional Hazard-only cloud telemetry, see [Adafruit IO setup and bench checks](docs/adafruit-io.md).
+
+## Configurable demo
+
+Set forward and stopped-sampling times in the local Field console; Motion owns
+the timers and validates its limits. Prepared defaults are8sforward/5ssampling,
+with optional elapsed-time return only when physically enabled. See
+[demo setup and software preview](docs/demo-setup.md). Installed hardware remains
+in non-actuating bench mode until electrical/UART acceptance is complete.

@@ -4,9 +4,9 @@ import json
 import pathlib
 import shutil
 
-TESTS = ('blink','motor_test','servo_test','fan_test','sensor_test','uart_test','wifi_test','temperature_test','ultrasonic_test','gas_test')
-SHARED = ('__init__','protocol','control','boards','actuators','sensors','temperature','diagnostics','hardware',
-          'runtime','http','display','wifi','apps')
+TESTS = ('signal_test','blink','motor_test','servo_test','fan_test','sensor_test','uart_test','wifi_test','temperature_test','ultrasonic_test','gas_test')
+SHARED = ('__init__','protocol','demo','control','boards','actuators','sensors','temperature','diagnostics','hardware',
+          'runtime','bench','http','display','wifi','apps')
 BOARDS = ('adafruit_feather_esp32s3_tft','adafruit_feather_esp32s3_reverse_tft')
 
 
