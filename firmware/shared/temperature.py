@@ -15,7 +15,7 @@ class DS18B20Reader:
         self.bus = onewire.OneWire(machine.Pin(c['pins']['temp_onewire']))
         self.driver = ds18x20.DS18X20(self.bus)
         self.clock = clock
-        self.started = None; self.value = None; self.rom = None
+        self.started = None; self.value = None; self.rom = None; self.sample_at = None
 
     def start(self):
         # DS18X20.scan() filters other families; inspect the raw bus before
@@ -43,7 +43,8 @@ class DS18B20Reader:
                 raise ValueError('invalid or power-up DS18B20 reading')
             self.start()
             self.value = value
+            self.sample_at = self.clock.ticks_ms()
             return value
         except BaseException:
-            self.started = None; self.value = None; self.rom = None
+            self.started = None; self.value = None; self.rom = None; self.sample_at = None
             raise

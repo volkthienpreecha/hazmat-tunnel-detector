@@ -1,13 +1,14 @@
-const keys = ['gas-level', 'temperature', 'hazard-status', 'fan-status'];
+const keys = ['gas-level', 'temperature', 'hazard-status', 'fan-status', 'obstacle-distance'];
 const empty = status => ({status, value: null, sampledAt: null});
 const freshnessMs = 30000;
 
 function readValue(feed, raw) {
-  if (feed === 'hazard-status') return ['normal','warming','warning','danger','fault'].includes(raw) ? raw : null;
-  if (feed === 'fan-status') return ['ON','OFF'].includes(raw) ? raw : null;
+  if (feed === 'hazard-status') return ['normal','warming','warning','danger','fault','unavailable'].includes(raw) ? raw : null;
+  if (feed === 'fan-status') return ['ON','OFF','NOT_INSTALLED','OUTPUT_DISABLED'].includes(raw) ? raw : null;
   if (typeof raw !== 'number' && (typeof raw !== 'string' || !/^-?\d+(?:\.\d+)?$/.test(raw))) return null;
   const value = Number(raw);
   if (feed === 'temperature') return value >= -40 && value <= 125 ? value : null;
+  if (feed === 'obstacle-distance') return value >= 2 && value <= 450 ? value : null;
   return Number.isInteger(value) && value >= 1 && value <= 65534 ? value : null;
 }
 

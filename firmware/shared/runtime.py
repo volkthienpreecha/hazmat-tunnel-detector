@@ -42,26 +42,51 @@ class MotionNode:
     def __init__(self,c,hardware,peer):
         self.motion=Motion(c.get('allow_clear_path_retreat',False),c.get('inspection_ms',5000),c.get('turnaround_ms',500),c.get('safety'),configured_motion_mode(c));self.hardware=hardware;self.peer=peer
         self.last_sample=None;self.last_send=None;self.sensors={};self.hazard='fault';self.hazard_at=None
+        self.remote_range={};self.range_received=None;self.range_probes={};self.probe_seq=0
     def step(self,now):
         m=self.motion;peer=self.peer
         for frame,changed in peer.poll(now):
-            if changed:m.halt('peer restarted');self.hazard_at=None
+            if changed:m.halt('peer restarted');self.hazard_at=None;self.remote_range={};self.range_received=None;self.range_probes={}
             if frame['kind']=='telemetry':
                 value=frame['data'].get('hazard')
                 if value in ('normal','warning','danger','warming','fault'):
                     self.hazard=value;self.hazard_at=now;m.heartbeat(now)
+                    if self.motion.mode=='hazard_range_guarded':
+                        d=frame['data'];age=d.get('distance_age_ms')
+                        probe=d.get('range_probe')
+                        issued=self.range_probes.get(probe) if isinstance(probe,str) else None
+                        # Receiver-issued probe bounds the full round trip, including
+                        # sender queueing, partial writes and receiver backlog.
+                        age=age+elapsed(now,issued) if type(age) is int and issued is not None else None
+                        if d.get('distance_valid') is True and type(age) is int and 0<=age<=500:
+                            self.remote_range=dict(distance_cm=d.get('distance_cm'),distance_valid=True,distance_age_ms=age)
+                            self.range_received=now
+                        else:self.remote_range={};self.range_received=None
             elif frame['kind'] in ('arm','drive','inspect','stop','reset'):
                 ok=m.command(now,frame['kind'],frame['data']);peer.send('ack',dict(seq=frame['seq'],accepted=ok,motion=m.snapshot()))
         if self.last_sample is None or elapsed(now,self.last_sample)>=100:
             try:self.sensors=self.hardware.read()
             except Exception:self.sensors={}
-            if self.motion.mode=='timed_demo' and self.sensors:
+            if self.motion.mode in ('timed_demo','hazard_range_guarded') and self.sensors:
                 self.sensors=dict(distance_cm=None,tilt_deg=None,voltage=None,current_a=None,motion_sensor_status='not_installed')
             self.last_sample=now
         healthy=bool(self.sensors) and self.hazard_at is not None and elapsed(now,self.hazard_at)<1000
-        m.update(now,dict(self.sensors,hazard=self.hazard,ready=healthy));self.hardware.apply(m.snapshot())
+        inputs=dict(self.sensors,hazard=self.hazard,ready=healthy)
+        if self.motion.mode=='hazard_range_guarded':
+            inputs.update(self.remote_range)
+            if self.range_received is None:inputs.update(distance_cm=None,distance_valid=False,distance_age_ms=None)
+            else:inputs['distance_age_ms']=self.remote_range['distance_age_ms']+elapsed(now,self.range_received)
+        m.update(now,inputs);self.hardware.apply(m.snapshot())
         if self.last_send is None or elapsed(now,self.last_send)>=200:
-            peer.send('telemetry',dict(self.sensors,motion=m.snapshot()));self.last_send=now
+            packet=dict(self.sensors,motion=m.snapshot())
+            if self.motion.mode=='hazard_range_guarded':packet.update({k:inputs.get(k) for k in ('distance_cm','distance_valid','distance_age_ms')})
+            if self.motion.mode=='hazard_range_guarded':
+                self.range_probes={k:v for k,v in self.range_probes.items() if elapsed(now,v)<=500}
+                probe=peer.session+':'+str(self.probe_seq);self.probe_seq+=1
+                packet['range_probe']=probe
+                if peer.send('telemetry',packet) and peer.pending_kind=='telemetry':self.range_probes[probe]=now
+            else:peer.send('telemetry',packet)
+            self.last_send=now
 
 async def run_motion(c,hardware,peer):
     import asyncio,time,machine

@@ -4,8 +4,8 @@ import json
 import pathlib
 import shutil
 
-TESTS = ('blink','motor_test','servo_test','fan_test','sensor_test','uart_test','wifi_test')
-SHARED = ('__init__','protocol','control','boards','actuators','sensors','temperature','hardware',
+TESTS = ('blink','motor_test','servo_test','fan_test','sensor_test','uart_test','wifi_test','temperature_test','ultrasonic_test','gas_test')
+SHARED = ('__init__','protocol','control','boards','actuators','sensors','temperature','diagnostics','hardware',
           'runtime','http','display','wifi','apps')
 BOARDS = ('adafruit_feather_esp32s3_tft','adafruit_feather_esp32s3_reverse_tft')
 
@@ -14,6 +14,8 @@ def public_example(path):
     config = json.loads(path.read_text())
     if config.get('hardware_confirmed') is not False or config.get('bench_confirmed') is not False:
         raise ValueError('shipped examples must remain hardware/bench unconfirmed')
+    for key in ('diagnostic_confirmed','range_guard_confirmed'):
+        if key in config and config[key] is not False:raise ValueError('public confirmation must remain false: '+key)
     for key in ('ap_password','operator_token'):
         if config.get(key) != 'CHANGE-ME':
             raise ValueError('public example contains non-placeholder credentials: ' + path.name)
@@ -42,7 +44,7 @@ def package(role, output, test=None):
     for name in SHARED:
         shutil.copy(root/'firmware/shared'/(name+'.py'), dest/'shared'/(name+'.py'))
     shutil.copy(root/'firmware/boot.py', dest/'boot.py')
-    config['role'] = 'hazard' if role == 'hazard' or test in ('fan_test','wifi_test') else 'motion'
+    config['role'] = 'hazard' if role == 'hazard' or test in ('fan_test','wifi_test','temperature_test','ultrasonic_test','gas_test') else 'motion'
     (dest/'config.example.json').write_text(json.dumps(config, indent=2)+'\n')
     (dest/'configs').mkdir()
     for name, example in examples.items():

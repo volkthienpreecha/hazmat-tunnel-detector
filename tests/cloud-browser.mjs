@@ -12,7 +12,7 @@ try {
     const errors = [];
     page.on('pageerror',e=>errors.push(e.message));
     await page.clock.install({time:new Date('2026-12-03T12:00:00Z')});
-    const keys = ['gas-level','temperature','hazard-status','fan-status'];
+    const keys = ['gas-level','temperature','hazard-status','fan-status','obstacle-distance'];
     let status = 200;
     const feeds = Object.fromEntries(keys.map(k=>[k,{value:null,status:'empty',sampledAt:null}]));
     let checkedAt='2026-12-03T12:00:00Z';
@@ -30,11 +30,13 @@ try {
     await page.screenshot({path:'output/playwright/cloud-empty-'+width+'.png',fullPage:true});
     feeds.temperature={status:'fresh',value:23.5,sampledAt:'2026-12-03T12:00:09Z'};
     feeds['hazard-status']={status:'fresh',value:'normal',sampledAt:'2026-12-03T11:59:42Z'};
+    feeds['obstacle-distance']={status:'fresh',value:30.5,sampledAt:'2026-12-03T12:00:09Z'};
     checkedAt='2026-12-03T12:00:10Z';
     await page.clock.runFor(10000);
     await page.locator('#hazard-status strong').getByText('normal',{exact:true}).waitFor();
     assert.match(await page.locator('#notice').innerText(),/partial/i);
     assert.equal(await page.locator('#temperature strong').innerText(),'23.5');
+    assert.equal(await page.locator('#obstacle-distance strong').innerText(),'30.5');
     await page.screenshot({path:'output/playwright/cloud-partial-'+width+'.png',fullPage:true});
     await page.clock.runFor(4000);
     assert.match(await page.locator('#hazard-status').innerText(),/stale/i);

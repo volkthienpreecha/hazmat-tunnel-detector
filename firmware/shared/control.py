@@ -21,10 +21,11 @@ def validate_mission(allow_retreat,inspection_ms,turnaround_ms):
 
 def configured_motion_mode(c):
     mode = c.get('motion_mode','sensor_guarded')
-    if mode not in ('sensor_guarded','timed_demo'): raise ValueError('invalid motion mode')
-    if mode == 'timed_demo':
-        if c.get('timed_demo_confirmed') is not True:
-            raise ValueError('confirm timed demo has no obstacle, tilt or power sensing')
+    if mode not in ('sensor_guarded','timed_demo','hazard_range_guarded'): raise ValueError('invalid motion mode')
+    if mode in ('timed_demo','hazard_range_guarded'):
+        confirm='range_guard_confirmed' if mode=='hazard_range_guarded' else 'timed_demo_confirmed'
+        if c.get(confirm) is not True:
+            raise ValueError('confirm motion mode and its absent tilt/power sensing')
         if type(c.get('inspection_ms',5000)) is not int or not 1 <= c.get('inspection_ms',5000) <= 5000:
             raise ValueError('timed demo entry must be at most 5000ms')
     return mode
@@ -41,9 +42,9 @@ def safety_limits(values=None):
 class Motion:
     def __init__(self,allow_retreat=False,inspection_ms=5000,turnaround_ms=500,safety=None,motion_mode='sensor_guarded'):
         validate_mission(allow_retreat,inspection_ms,turnaround_ms)
-        if motion_mode not in ('sensor_guarded','timed_demo'):raise ValueError('invalid motion mode')
-        if motion_mode=='timed_demo' and inspection_ms>5000:raise ValueError('timed demo entry must be at most 5000ms')
-        self.mode=motion_mode;self.manual_limit=.2 if motion_mode=='timed_demo' else .5
+        if motion_mode not in ('sensor_guarded','timed_demo','hazard_range_guarded'):raise ValueError('invalid motion mode')
+        if motion_mode!='sensor_guarded' and inspection_ms>5000:raise ValueError('entry must be at most5000ms')
+        self.mode=motion_mode;self.manual_limit=.5 if motion_mode=='sensor_guarded' else .2
         self.safety=safety_limits(safety)
         self.inspection_ms=inspection_ms;self.turnaround_ms=turnaround_ms
         self.entry_at=None;self.return_ms=0
@@ -55,6 +56,9 @@ class Motion:
         i=self.inputs
         if self.last_peer is None or elapsed(now,self.last_peer)>=1000:return 'peer timeout'
         if i.get('ready') is not True:return 'sensors not ready'
+        if self.mode=='hazard_range_guarded':
+            if i.get('distance_valid') is not True or not number(i.get('distance_cm'),2,450) or not number(i.get('distance_age_ms'),0,500):return 'remote distance unavailable or stale'
+            if i['distance_cm']<self.safety['obstacle_cm']:return 'obstacle'
         if self.mode=='sensor_guarded':
             for key,lo,hi in [('distance_cm',0,600),('tilt_deg',-180,180),('voltage',0,30),('current_a',-10,10)]:
                 if not number(i.get(key),lo,hi):return 'invalid '+key

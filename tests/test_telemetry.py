@@ -42,7 +42,7 @@ class CloudTests(unittest.TestCase):
         self.assertGreaterEqual(delays[0],10000)
         sent=[]
         worker.send=sent.append
-        self.assertEqual(worker.attempt(),10000)
+        self.assertEqual(worker.attempt(),15000)
         self.assertEqual(sent[0]['hazard-status'],'warming')
 
     def test_public_config_rejects_unknown_cloud_fields(self):
@@ -139,9 +139,9 @@ class CloudTests(unittest.TestCase):
             if len(writes)==5: box.running=False
             return box.latest
         schedule(box, clock, send)
-        self.assertEqual(writes[:3],[1000,11000,46000])
-        self.assertGreaterEqual(writes[3]-writes[2],10000)
-        self.assertEqual(writes[4]-writes[3],10000)
+        self.assertEqual(writes[:3],[1000,16000,56000])
+        self.assertGreaterEqual(writes[3]-writes[2],15000)
+        self.assertEqual(writes[4]-writes[3],15000)
 
     def test_cancelled_resolver_never_opens_socket(self):
         import socket, ssl

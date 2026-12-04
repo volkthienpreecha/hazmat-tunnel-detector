@@ -11,7 +11,7 @@ function render() {
     let status = feed?.status;
     if (status === 'fresh' && estimatedNow - when > snapshot.freshnessMs) status = 'stale';
     const current = !unavailable && status === 'fresh';
-    card.querySelector('strong').textContent = current ? feed.value : '—';
+    card.querySelector('strong').textContent = current ? ({NOT_INSTALLED:'Not installed',OUTPUT_DISABLED:'Output disabled',unavailable:'Unavailable'}[feed.value] || feed.value) : '—';
     card.dataset.severity = current && card.id === 'hazard-status' ? feed.value : '';
     const labels = {fresh:'Sampled',stale:'Stale sample',empty:'No samples received',invalid:'Invalid sample',error:'Feed unavailable'};
     const label = unavailable ? 'Connection unavailable' : labels[status] || 'Waiting for samples';
@@ -27,7 +27,7 @@ function render() {
   if (unavailable) message = 'Cloud connection unavailable';
   else if (!snapshot) message = 'Connecting to Adafruit IO…';
   else if (all('empty')) message = 'No samples received from the rover.';
-  else if (all('fresh')) message = 'All four feeds have recent samples.';
+  else if (all('fresh')) message = 'All five feeds have recent samples.';
   else if (states.includes('stale')) message = 'Stale readings.';
   else message = 'Partial telemetry.';
   if (notice.textContent !== message) notice.textContent = message;

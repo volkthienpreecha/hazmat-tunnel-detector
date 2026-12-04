@@ -24,6 +24,32 @@ await page.request.post(baseURL+'/api/scenario',{headers:{'X-Operator-Token':'de
 await page.waitForTimeout(5000);
 await page.getByLabel('Operator token').fill('demo-token');
 await page.getByRole('button',{name:'Connect controls',exact:true}).click();
+// Isolated Hazard sensors remain visible without Motion, with all command paths blocked.
+const diagnostic={...initialState,diagnostic:true,mode:'hardware',motion_mode:null,connected:false,local_age_ms:0,peer_age_ms:null,hazard:'unavailable',gas_raw:null,temperature_c:26.5,fan:null,fan_installed:false,sensor_status:{gas:{state:'unpowered',age_ms:null},temperature:{state:'ok',age_ms:0},distance:{state:'ok',age_ms:0},fan:{state:'not_installed',age_ms:null}},sensors:{distance_cm:30,distance_valid:true,distance_age_ms:0,tilt_deg:null,voltage:null,current_a:null}};
+let diagnosticCommands=0;
+await page.route('**/api/state',route=>route.fulfill({json:diagnostic}));
+await page.route('**/api/command',route=>{diagnosticCommands++;return route.fulfill({json:{error:'disabled'}})});
+await page.waitForFunction(()=>document.querySelector('#mode').textContent.includes('stationary diagnostics'));
+assert(await page.locator('#temp').innerText()==='26.5°','isolated temperature must remain visible');
+assert(await page.locator('#distance').innerText()==='30 cm','isolated Hazard range must remain visible');
+assert((await page.locator('#gas-status').innerText()).includes('Unpowered'),'unpowered gas must be explicit');
+assert(await page.locator('#fan').innerText()==='Not installed','absent fan must be explicit');
+for(const id of ['arm','inspect','reset','stop','connect'])assert(await page.locator('#'+id).isDisabled(),'diagnostics must disable '+id);
+assert(await page.locator('.forward').isDisabled(),'diagnostics must disable manual driving');
+await page.keyboard.press('Escape');await page.keyboard.press('ArrowUp');
+assert(diagnosticCommands===0,'diagnostic keyboard shortcuts must not issue commands');
+// Sensor-source age expires even while fresh HTTP responses keep arriving.
+diagnostic.sensor_status.distance.age_ms=501;
+await page.waitForFunction(()=>document.querySelector('#distance').textContent==='—');
+assert(await page.locator('#temp').innerText()==='26.5°','stale range must preserve fresh temperature');
+// A range fault must not erase the independent temperature measurement.
+diagnostic.sensor_status.distance={state:'fault',age_ms:null};diagnostic.sensors.distance_valid=false;
+await page.waitForFunction(()=>document.querySelector('#distance').textContent==='—');
+assert(await page.locator('#temp').innerText()==='26.5°','range fault must preserve temperature');
+await page.route('**/api/state',route=>route.abort());
+await page.waitForFunction(()=>document.querySelector('#temp').textContent==='—');
+assert((await page.locator('#gas-status').innerText()).includes('stale'),'local freshness must expire independently');
+await page.unroute('**/api/state');await page.unroute('**/api/command');
 // Unknown capabilities must keep all motion-producing controls locked.
 const unknownMode={...initialState,motion_mode:null,connected:true,local_age_ms:0,peer_age_ms:0,hazard:'normal',motion:{...initialState.motion,motion_mode:null,armed:false}};
 await page.route('**/api/state',route=>route.fulfill({json:unknownMode}));

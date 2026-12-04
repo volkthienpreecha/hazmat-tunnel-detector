@@ -1,7 +1,7 @@
 """Optional, outbound-only Adafruit IO telemetry on the Hazard ESP32."""
 import json
 
-PERIOD = 10000
+PERIOD = 15000
 HOST = 'io.adafruit.com'
 # Generated with tools/refresh_aio_pin.py from a host-verified chain.
 LEAF_SHA256 = '5d16c95f93dae7c62e5ef12110263111675b07d47bb7eee22de59f30001657e2'
@@ -37,11 +37,30 @@ def options(config):
 
 
 def feeds(state):
-    result = {'hazard-status': state['hazard'], 'fan-status': 'ON' if state['fan'] else 'OFF'}
+    result = {'hazard-status': state['hazard'], 'fan-status': 'NOT_INSTALLED' if state.get('fan_installed') is False else 'OUTPUT_DISABLED' if state.get('diagnostic') is True else 'ON' if state['fan'] else 'OFF'}
     for name, key, low, high in (('gas_raw', 'gas-level', 1, 65534), ('temperature_c', 'temperature', -40, 125)):
         value = state.get(name)
         if type(value) in (int, float) and low <= value <= high:
             result[key] = value
+    distance=state.get('sensors',{})
+    if distance.get('distance_valid') is True and type(distance.get('distance_age_ms')) is int and 0<=distance['distance_age_ms']<=500:
+        value=distance.get('distance_cm')
+        if type(value) in (int,float) and 2<=value<=450:result['obstacle-distance']=value
+    return result
+
+
+class Snapshot(dict):
+    def __init__(self, values, now, distance_age):
+        super().__init__(values)
+        self.offered_at=now;self.distance_age=distance_age
+
+
+def current_feeds(snapshot, now, diff):
+    result={k:v for k,v in snapshot.items()}
+    if 'obstacle-distance' in result:
+        age=getattr(snapshot,'distance_age',None);at=getattr(snapshot,'offered_at',None)
+        if type(age) is not int or at is None or not 0<=age+diff(now,at)<=500:
+            result.pop('obstacle-distance',None)
     return result
 
 
@@ -55,7 +74,7 @@ class Mailbox:
         return self.last is None or self.diff(now, self.last) >= PERIOD
 
     def offer(self, now, state):
-        self.latest = feeds(state)  # Replace a reference under the ESP32 VM GIL.
+        self.latest = Snapshot(feeds(state),now,state.get('sensors',{}).get('distance_age_ms'))  # Replace a reference under the ESP32 VM GIL.
         self.last = now
 
 
@@ -128,7 +147,8 @@ def post(c, box, time):
         verify_peer(secured.getpeercert(True), time.gmtime())
         check_running(box)
         snapshot = box.latest
-        body = json.dumps({'feeds': [{'key': k, 'value': str(v)} for k,v in snapshot.items()]}).encode()
+        values=current_feeds(snapshot,time.ticks_ms(),box.diff)
+        body = json.dumps({'feeds': [{'key': k, 'value': str(v)} for k,v in values.items()]}).encode()
         header = ('OST /api/v2/%s/groups/default/data HTTP/1.1\r\nHost: %s\r\n'
                   'X-AIO-Key: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n'
                   'Connection: close\r\n\r\n') % (c['username'], HOST, c['key'], len(body))

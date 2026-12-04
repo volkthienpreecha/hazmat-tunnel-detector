@@ -35,9 +35,11 @@ async def hazard_main(config=None):
     hardware = None; listener = None; ap = None; cloud = None
     try:
         hardware = Hardware(c)
-        uart = machine.UART(1, baudrate=115200, tx=c['pins']['uart_tx'], rx=c['pins']['uart_rx'],
-                            timeout=0, timeout_char=0, txbuf=2048, rxbuf=2048)
-        peer = Peer(uart, os.urandom(8).hex()); peer.send('hello', {}); peer.flush()
+        peer=None
+        if c.get('hazard_mode')!='diagnostic':
+            uart = machine.UART(1, baudrate=115200, tx=c['pins']['uart_tx'], rx=c['pins']['uart_rx'],
+                                timeout=0, timeout_char=0, txbuf=2048, rxbuf=2048)
+            peer = Peer(uart, os.urandom(8).hex()); peer.send('hello', {}); peer.flush()
         gateway = Gateway(c, hardware, peer); display = None
         if c.get('display', {}).get('enabled'):
             from .display import Display
@@ -51,10 +53,11 @@ async def hazard_main(config=None):
                 cloud = start(c, time)
             except Exception:
                 print('Cloud telemetry unavailable')
-        watchdog = machine.WDT(timeout=2000); last_display = None
+        watchdog = machine.WDT(timeout=2000); last_display = None; last_cloud_offer=None
         while True:
             now = time.ticks_ms(); gateway.step(now)
-            if cloud is not None and cloud.due(now): cloud.offer(now, gateway.state())
+            if cloud is not None and (last_cloud_offer is None or time.ticks_diff(now,last_cloud_offer)>=100):
+                cloud.offer(now,gateway.state());last_cloud_offer=now
             if display and (last_display is None or time.ticks_diff(now, last_display) >= 500):
                 display.show(gateway.state()); last_display = now
             watchdog.feed(); await asyncio.sleep_ms(20)

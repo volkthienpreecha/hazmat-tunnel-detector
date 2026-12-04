@@ -17,6 +17,7 @@ class SensorReader:
         self.adcs = {}; self.i2c = None; self.imu_ready = False; self.power_ready = False
         self.trig = None; self.echo = None
         self.temperature = None
+        self.distance_at=None;self.distance_value=None;self.range_attempt=None
 
     def adc(self, name):
         validate_pins(self.c, (name,))
@@ -50,14 +51,26 @@ class SensorReader:
             adc = self.adc('temp_adc')
             return dict(temperature_c=tmp36_c(adc.read_uv()))
         if name == 'ultrasonic':
+            rcwl=self.c.get('ultrasonic_model')=='RCWL-1601'
+            now=self.clock.ticks_ms()
+            if rcwl and self.range_attempt is not None and (now-self.range_attempt)%(1<<30)<200:
+                return dict(distance_cm=self.distance_value)
             if self.trig is None:
                 validate_pins(self.c, ('trig', 'echo'))
                 P = self.machine.Pin
                 self.trig = P(self.c['pins']['trig'], P.OUT, value=0); self.echo = P(self.c['pins']['echo'], P.IN)
+            self.range_attempt=now
+            self.distance_at=None;self.distance_value=None
+            if rcwl and self.echo.value():
+                self.distance_at=None;self.distance_value=None
+                return dict(distance_cm=None)
             self.trig.value(0); self.clock.sleep_us(2); self.trig.value(1)
             self.clock.sleep_us(10); self.trig.value(0)
-            pulse = self.machine.time_pulse_us(self.echo, 1, 20000)
-            return dict(distance_cm=pulse / 58 if pulse >= 0 else None)
+            pulse = self.machine.time_pulse_us(self.echo, 1, 50000 if rcwl else 20000)
+            distance=pulse/58 if pulse>0 else None
+            if rcwl and (distance is None or not 2<=distance<=450):distance=None
+            self.distance_value=distance;self.distance_at=self.clock.ticks_ms() if distance is not None else None
+            return dict(distance_cm=distance)
         if name == 'imu':
             bus = self.bus(); address = self.c.get('imu_address', 0x6a)
             if not self.imu_ready:

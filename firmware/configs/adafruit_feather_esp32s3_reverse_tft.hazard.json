@@ -1,10 +1,16 @@
 {
-  "cloud": {"enabled": false, "wifi_ssid": "CHANGE-ME", "wifi_password": "CHANGE-ME", "username": "CHANGE-ME", "key": "CHANGE-ME"},
+  "cloud": {
+    "enabled": false,
+    "wifi_ssid": "CHANGE-ME",
+    "wifi_password": "CHANGE-ME",
+    "username": "CHANGE-ME",
+    "key": "CHANGE-ME"
+  },
   "role": "hazard",
   "hardware_confirmed": false,
   "temperature_model": "DS18B20",
   "gas_warmup_ms": null,
-  "gas_adc_scale": null,
+  "gas_adc_scale": 2.0,
   "ap_ssid": "Hazmat-Rover",
   "ap_password": "CHANGE-ME",
   "operator_token": "CHANGE-ME",
@@ -13,7 +19,9 @@
     "uart_rx": 38,
     "gas_adc": 5,
     "fan": 9,
-    "temp_onewire": 6
+    "temp_onewire": 6,
+    "trig": 11,
+    "echo": 12
   },
   "display": {
     "enabled": false,
@@ -38,6 +46,13 @@
   "gas_danger_raw": null,
   "gas_model": "MQ-2",
   "fan_mosfet": "IRLZ44N",
-  "gas_divider_top_ohms": 10000,
-  "gas_divider_bottom_ohms": 20000
+  "gas_divider_top_ohms": 4700,
+  "gas_divider_bottom_ohms": 4700,
+  "hazard_mode": "diagnostic",
+  "diagnostic_confirmed": false,
+  "gas_powered": false,
+  "fan_installed": false,
+  "fan_powered": false,
+  "ultrasonic_location": "hazard",
+  "ultrasonic_model": "RCWL-1601"
 }

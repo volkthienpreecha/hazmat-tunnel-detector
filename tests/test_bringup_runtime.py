@@ -79,6 +79,7 @@ class BringupRuntimeTests(unittest.TestCase):
         sensor = SensorTest(c, machine, clock)
         self.assertEqual(sensor.read('gas'), dict(gas_raw=12000, gas_uv=750000))
         self.assertEqual(sensor.read('temperature'), dict(temperature_c=25))
+        c.update(fan_installed=True,fan_powered=True)
         fan = FanTest(c, machine, clock)
         fan.on(100); self.assertEqual(machine.pins[9].level, 0)
         class Interrupted(Clock):

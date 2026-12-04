@@ -5,10 +5,13 @@ let requestSeq=0;
 let token='',state=null,received=0,pollBusy=false,driveBusy=false,held=null,holdTimer=null,history=[],lastSample=null;
 const session=Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('');
 const format=(v,suffix='',digits=1)=>typeof v==='number'&&Number.isFinite(v)?v.toFixed(digits)+suffix:'—';
-const fresh=()=>state&&performance.now()-received<1000&&state.connected&&state.local_age_ms!==null&&state.local_age_ms<500;
-const capabilitiesKnown=()=>state&&['sensor_guarded','timed_demo'].includes(state.motion_mode);
-const manualReady=()=>token&&fresh()&&capabilitiesKnown()&&state.hazard==='normal'&&state.motion.armed&&state.motion.phase==='manual'&&!state.motion.latched;
+const localFresh=()=>state&&performance.now()-received<1000&&typeof state.local_age_ms==='number'&&state.local_age_ms+performance.now()-received<500;
+const fresh=()=>localFresh()&&state.connected;
+const sensorFresh=(name,limit)=>localFresh()&&state.sensor_status?.[name]?.state==='ok'&&typeof state.sensor_status[name].age_ms==='number'&&state.sensor_status[name].age_ms+state.local_age_ms+performance.now()-received<=limit;
+const capabilitiesKnown=()=>state&&['sensor_guarded','timed_demo','hazard_range_guarded'].includes(state.motion_mode);
+const manualReady=()=>token&&!state?.diagnostic&&fresh()&&capabilitiesKnown()&&state.hazard==='normal'&&state.motion.armed&&state.motion.phase==='manual'&&!state.motion.latched;
 async function post(path,obj){
+  if(state?.diagnostic)throw new Error('Stationary diagnostics: commands disabled');
   const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),700);
   try{
     const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Operator-Token':token,'X-Operator-Session':session,'X-Command-Seq':String(requestSeq++)},body:JSON.stringify(obj),signal:controller.signal,cache:'no-store'});
@@ -16,6 +19,7 @@ async function post(path,obj){
   }finally{clearTimeout(timer)}
 }
 async function command(action,payload={}){
+  if(state?.diagnostic){$('command-result').textContent='Stationary diagnostics: commands disabled';return false}
   if(!token){$('command-result').textContent='Enter the operator token first';return false}
   try{await post('/api/command',{action,payload});if(action!=='drive')$('command-result').textContent=title(action)+' requested; awaiting board state';return true}
   catch(error){$('command-result').textContent=error.message;return false}
@@ -64,37 +68,52 @@ $('connect-form').addEventListener('submit',event=>{event.preventDefault();relea
 $('scenario').addEventListener('change',async()=>{release();try{await post('/api/scenario',{scenario:$('scenario').value})}catch(e){$('command-result').textContent=e.message}});
 function render(){
   if(!state)return;
-  const live=fresh(),motion=state.motion,sim=state.mode==='simulation',demo=state.motion_mode==='timed_demo';
-  $('mode').textContent=(sim?'Simulation':'Hardware')+(demo?' / timed demo':state.motion_mode==='sensor_guarded'?' / sensor guarded':' / awaiting motion mode');
-  $('motion-capabilities').textContent=demo?'Timed demo · no obstacle, tilt or battery/current sensing · 5s maximum entry, 20% throttle':state.motion_mode==='sensor_guarded'?'Sensor guarded · front distance, tilt and power monitoring':'Motion capabilities unknown · awaiting fresh board telemetry';
-  $('simulation').hidden=!sim;$('token-help').textContent=sim?'Simulator token: demo-token':'Use your configured operator token';
+  const live=fresh(),local=localFresh(),motion=state.motion,sim=state.mode==='simulation',demo=state.motion_mode==='timed_demo',diagnostic=state.diagnostic===true,remoteRange=state.motion_mode==='hazard_range_guarded';
+  const sensorLabel=name=>{const sample=state.sensor_status?.[name];if(!local)return 'Telemetry stale';if(!sample)return 'Awaiting sensor status';return title(sample.state)+(typeof sample.age_ms==='number'?' · '+Math.round(sample.age_ms+state.local_age_ms+performance.now()-received)+' ms':'')};
+  $('mode').textContent=diagnostic?'Hardware / stationary diagnostics':(sim?'Simulation':'Hardware')+(remoteRange?' / Hazard range guarded':demo?' / timed demo':state.motion_mode==='sensor_guarded'?' / sensor guarded':' / awaiting motion mode');
+  $('motion-capabilities').textContent=diagnostic?'Stationary Hazard diagnostics · Motion disconnected · all movement commands disabled':remoteRange?'Front distance from Hazard · no tilt or battery/current sensing · 5s maximum entry, 20% throttle':demo?'Timed demo · no obstacle, tilt or battery/current sensing · 5s maximum entry, 20% throttle':state.motion_mode==='sensor_guarded'?'Sensor guarded · front distance, tilt and power monitoring':'Motion capabilities unknown · awaiting fresh board telemetry';
+  $('simulation').hidden=!sim;$('token-help').textContent=diagnostic?'Sensor testing only; controls are disabled':sim?'Simulator token: demo-token':'Use your configured operator token';
   for(const option of $('scenario').options)if(['obstacle','tilt','power'].includes(option.value))option.disabled=demo;
-  $('link-label').textContent=live?'Link active':'Link stale';
-  for(const id of ['link-dot','motion-dot'])$(id).classList.toggle('live',live);
-  $('hazard-dot').classList.toggle('live',performance.now()-received<1000);
+  $('link-label').textContent=diagnostic?(local?'Hazard live · Motion isolated':'Hazard telemetry stale'):(live?'Link active':'Link stale');
+  $('link-dot').classList.toggle('live',diagnostic?local:live);$('motion-dot').classList.toggle('live',live&&!diagnostic);
+  $('hazard-dot').classList.toggle('live',local);
   $('clock').textContent=new Date().toLocaleTimeString([],{hour12:false});
-  $('age').textContent=state.peer_age_ms===null?'No samples':Math.round(state.peer_age_ms+performance.now()-received)+' ms';
-  $('gas').textContent=format(state.gas_raw,'',0);$('temp').textContent=format(state.temperature_c,'°');
-  $('hazard').textContent=live?title(state.hazard):'Unknown';
-  $('fan').textContent=performance.now()-received<1000?(state.fan?'Running':'Standby'):'Unknown';
-  $('fan-caption').textContent=state.fan?'Ventilation requested':'No ventilation requested';
-  $('phase').textContent=motion.latched?'Emergency stop':title(motion.phase);
+  const age=diagnostic?state.local_age_ms:state.peer_age_ms;
+  $('age').textContent=typeof age!=='number'?'No samples':Math.round(age+performance.now()-received)+' ms';
+  $('gas').textContent=local?format(state.gas_raw,'',0):'—';$('temp').textContent=local?format(state.temperature_c,'°'):'—';
+  $('gas-status').textContent=state.sensor_status?sensorLabel('gas'):'raw ADC';
+  $('temp-status').textContent=state.sensor_status?sensorLabel('temperature'):'degrees Celsius';
+  if(diagnostic){if(!sensorFresh('gas',2000))$('gas').textContent='—';if(!sensorFresh('temperature',2000))$('temp').textContent='—'}
+  const gasUnavailable=diagnostic&&state.sensor_status?.gas?.state==='unpowered';
+  $('warning-line').style.display=diagnostic?'none':'';document.querySelector('.threshold-label').style.display=diagnostic?'none':'';
+  $('chart-empty').textContent=gasUnavailable?'Gas sensor unpowered · no valid samples':'Waiting for samples';
+  if(gasUnavailable){history=[];$('chart-empty').hidden=false;$('gas-line').setAttribute('d','');$('gas-area').setAttribute('d','')}
+  $('hazard').textContent=diagnostic?'Unavailable':live?title(state.hazard):'Unknown';
+  $('fan').textContent=local?(state.fan_installed===false?'Not installed':diagnostic?'Output disabled':state.fan?'Running':'Standby'):'Unknown';
+  $('fan-caption').textContent=diagnostic?'Diagnostic readings only · no hazard decision':state.fan?'Ventilation requested':'No ventilation requested';
+  $('phase').textContent=diagnostic?'Stationary':motion.latched?'Emergency stop':title(motion.phase);
   $('distance').textContent=format(state.sensors.distance_cm,' cm',0);$('tilt').textContent=format(state.sensors.tilt_deg,'°');
   $('voltage').textContent=format(state.sensors.voltage,' V',2);$('current').textContent=format(state.sensors.current_a,' A',2);
-  if(demo)for(const id of ['distance','tilt','voltage','current'])$(id).textContent='Not installed';
+  $('distance-status').textContent=state.sensor_status?sensorLabel('distance'):'';
+  if(diagnostic&&(!sensorFresh('distance',500)||state.sensors.distance_valid!==true))$('distance').textContent='—';
+  if(diagnostic||remoteRange)for(const id of ['tilt','voltage','current'])$(id).textContent='Not installed';
+  if(demo&&!diagnostic)for(const id of ['distance','tilt','voltage','current'])$(id).textContent='Not installed';
   $('throttle').textContent=live?format(motion.throttle*100,'%',0):'Unknown';$('throttle').dataset.value=live?motion.throttle:0;
-  const normal=live&&capabilitiesKnown()&&state.hazard==='normal'&&!motion.latched;
+  const normal=!diagnostic&&live&&capabilitiesKnown()&&state.hazard==='normal'&&!motion.latched;
   $('arm').disabled=!token||!normal||motion.armed;
   $('inspect').disabled=!token||!normal||!motion.armed||motion.phase!=='manual';
-  $('reset').disabled=!token||!live||!capabilitiesKnown()||state.hazard!=='normal';
+  $('stop').disabled=diagnostic;
+  $('token').disabled=diagnostic;$('connect').disabled=diagnostic;
+  $('reset').disabled=diagnostic||!token||!live||!capabilitiesKnown()||state.hazard!=='normal';
   document.querySelectorAll('.drive').forEach(b=>b.disabled=!manualReady());
-  $('control-status').textContent=!token?'Locked':motion.armed?'Armed':'Disarmed';
-  $('retreat-note').textContent=state.retreat_enabled===true?'Timed reverse exit enabled · keep the rear path clear':state.retreat_enabled===false?'Reverse exit disabled · rover finishes stopped':'Reverse exit setting unknown · awaiting motion board';
+  $('control-status').textContent=diagnostic?'Disabled':!token?'Locked':motion.armed?'Armed':'Disarmed';
+  $('retreat-note').textContent=diagnostic?'Movement is disabled during stationary sensor testing':state.retreat_enabled===true?'Timed reverse exit enabled · keep the rear path clear':state.retreat_enabled===false?'Reverse exit disabled · rover finishes stopped':'Reverse exit setting unknown · awaiting motion board';
   let notice=sim?'Simulation mode. Values and motion are generated; no hardware is connected.':'Hardware mode. Verify pin assignments and calibration before testing.';
   if(demo)notice=(sim?'Simulation. ':'')+'Timed demo: no obstacle, tilt or battery/current protection. Use a clear, supervised mock tunnel.';
   if(!live)notice='Telemetry stale or disconnected. Motion is inhibited; reconnecting never resumes driving.';
   else if(motion.latched)notice='Emergency stop latched. Clear the fault, reset, then arm again.';
   else if(state.hazard!=='normal')notice=title(state.hazard)+': '+motion.reason+'. Fan '+(state.fan?'requested on':'off')+'.';
+  if(diagnostic)notice=local?'Stationary sensor test. Movement and fan outputs disabled. Temperature and distance are shown independently.':'Hazard telemetry stale. Sensor readings are unavailable; movement remains disabled.';
   $('notice').textContent=notice;$('notice').classList.toggle('alert',!live||motion.latched||state.hazard!=='normal');
   $('event-count').textContent=state.events.length+' events';
   const list=$('event-list');list.replaceChildren();

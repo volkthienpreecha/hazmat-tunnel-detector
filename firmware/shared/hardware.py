@@ -10,6 +10,14 @@ HAZARD_PINS = ('uart_tx','uart_rx','gas_adc','temp_adc','fan')
 def validate_config(c):
     role = c.get('role')
     if role not in ('motion', 'hazard'): raise ValueError('role must be motion or hazard')
+    if role=='hazard':
+        mode=c.get('hazard_mode','production')
+        if mode not in ('production','diagnostic'):raise ValueError('invalid Hazard mode')
+        if mode=='diagnostic':
+            from .diagnostics import validate_diagnostic
+            validate_diagnostic(c);return
+        if c.get('gas_powered',True) is not True or c.get('fan_installed',True) is not True:
+            raise ValueError('production requires powered gas sensor and installed fan')
     if role == 'motion':
         mode = configured_motion_mode(c)
         validate_mission(c.get('allow_clear_path_retreat',False), c.get('inspection_ms',5000), c.get('turnaround_ms',500))
@@ -26,6 +34,7 @@ def validate_config(c):
         if mode == 'sensor_guarded': required += ('sda','scl','trig','echo')
     if role == 'hazard' and c.get('temperature_model') == 'DS18B20':
         required = ('uart_tx','uart_rx','gas_adc','temp_onewire','fan')
+    if role=='hazard' and c.get('ultrasonic_location')=='hazard':required += ('trig','echo')
     pins = c.get('pins', {})
     allowed = required + ('i2c_power',)
     if any(k not in allowed and v is not None for k,v in pins.items()): raise ValueError('GPIO assigned to an unrelated role')
@@ -44,7 +53,11 @@ class Hardware:
         if clock is None: import time as clock
         self.config, self.machine, self.time = c, machine, clock
         self.motors = None; self.servo = None; self.fan = None
+        self.hazard_sensors=None;self.diagnostic=c.get('role')=='hazard' and c.get('hazard_mode')=='diagnostic'
         try:
+            if self.diagnostic:
+                from .diagnostics import HazardSensors
+                self.hazard_sensors=HazardSensors(c,machine,clock);return
             if c['role'] == 'motion':
                 self.motors = MotorBank(c, machine)
                 self.servo = ServoOutput(c, machine)
@@ -56,11 +69,15 @@ class Hardware:
                     self.sensors.read('imu'); self.sensors.read('power')
             else:
                 self.sensors.adc('gas_adc'); self.sensors.read('temperature')
+                if c.get('ultrasonic_location')=='hazard':
+                    from .diagnostics import HazardSensors
+                    self.hazard_sensors=HazardSensors(c,machine,clock)
         except BaseException:
             self.safe(); raise
 
     def read(self):
-        if self.config['role'] == 'motion' and self.config.get('motion_mode') == 'timed_demo':
+        if self.hazard_sensors is not None:return self.hazard_sensors.read()
+        if self.config['role'] == 'motion' and self.config.get('motion_mode') in ('timed_demo','hazard_range_guarded'):
             return dict(distance_cm=None,tilt_deg=None,voltage=None,current_a=None,motion_sensor_status='not_installed')
         out = {}
         names = ('ultrasonic','imu','power') if self.config['role'] == 'motion' else ('gas','temperature')
@@ -68,6 +85,7 @@ class Hardware:
         return out
 
     def apply(self, state):
+        if self.diagnostic:return
         try:
             if self.config['role'] == 'hazard': self.fan.set(state['fan']); return
             self.motors.request(state['throttle'], self.time.ticks_ms())
@@ -76,6 +94,7 @@ class Hardware:
             self.safe(); raise
 
     def safe(self):
+        if self.hazard_sensors is not None:self.hazard_sensors.safe()
         if self.motors is not None: self.motors.stop(self.time.ticks_ms())
         if self.servo is not None:
             try: self.servo.off()

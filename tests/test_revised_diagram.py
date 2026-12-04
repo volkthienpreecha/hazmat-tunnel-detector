@@ -170,7 +170,7 @@ class RevisedDiagramTests(unittest.TestCase):
                 self.assertEqual(c['temperature_model'], 'DS18B20')
                 self.assertEqual(c['gas_model'], 'MQ-2')
                 self.assertEqual(c['pins']['temp_onewire'], 6)
-                for key in ('gas_warning_raw','gas_danger_raw','gas_warmup_ms','gas_adc_scale'):
+                for key in ('gas_warning_raw','gas_danger_raw','gas_warmup_ms'):
                     self.assertIsNone(c[key])
                 c['hardware_confirmed'] = True
                 with self.assertRaises(ValueError): Hardware(c, FakeMachine(), Clock())
