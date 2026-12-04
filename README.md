@@ -3,6 +3,12 @@
 MECH100 dual-ESP32 inspection rover with an offline field dashboard, MicroPython
 controller applications and a two-node UART simulator.
 
+## Hosted monitoring
+
+The Vercel dashboard displays the latest gas, temperature, hazard and fan samples from Adafruit IO. It polls every ten seconds and shows each feed’s sample time. A reading expires after 30 seconds. Empty feeds show dashes until the Hazard board publishes.
+
+Set the server environment variables `ADAFRUIT_IO_USERNAME` and `ADAFRUIT_IO_KEY` in the Vercel project before deploying from the repository root. Mark the key sensitive. The checked-in Vercel configuration runs `npm run build:cloud`, serves the static assets in `dist/`, and routes `GET /api/state` to the server-side feed reader. Run `npm run test:cloud` after installing dependencies and Playwright Chromium to check the API and both browser layouts. The hosted view is read-only. Operator controls remain on the rover’s local console.
+
 ## Try it without hardware
 
 Requires Python 3.9+; the simulator has no Python package dependencies.

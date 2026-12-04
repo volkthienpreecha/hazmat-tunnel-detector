@@ -8,3 +8,7 @@ artifacts/
 .DS_Store
 
 output/
+dist/
+.vercel/
+.env.local
+.env.*.local

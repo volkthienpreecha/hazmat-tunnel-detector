@@ -1,1 +1,1 @@
-{"name":"hazmat-tunnel-detector","private":true,"scripts":{"test:browser":"node tests/browser.mjs"},"devDependencies":{"playwright":"1.56.1"}}
+{"name":"hazmat-tunnel-detector","private":true,"scripts":{"test:browser":"node tests/browser.mjs","build:cloud":"node tools/build_cloud_dashboard.mjs","test:cloud":"node --test tests/cloud-api.mjs && npm run build:cloud && node tests/cloud-browser.mjs"},"devDependencies":{"playwright":"1.56.1"}}
