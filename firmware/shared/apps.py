@@ -32,7 +32,7 @@ async def hazard_main(config=None):
     validate_ap(c)
     token = c.get('operator_token')
     if not isinstance(token, str) or len(token) < 24 or token == 'CHANGE-ME': raise ValueError('set unique operator token')
-    hardware = None; listener = None; ap = None
+    hardware = None; listener = None; ap = None; cloud = None
     try:
         hardware = Hardware(c)
         uart = machine.UART(1, baudrate=115200, tx=c['pins']['uart_tx'], rx=c['pins']['uart_rx'],
@@ -44,14 +44,22 @@ async def hazard_main(config=None):
             display = Display(c['display'])
         ap = start_ap(c); print('Dashboard address:', ap.ifconfig()[0])
         server = Server(gateway)
-        listener = await asyncio.start_server(server.handle, '0.0.0.0', 80)
+        listener = await asyncio.start_server(server.handle, ap.ifconfig()[0], 80)
+        if isinstance(c.get('cloud'), dict) and c['cloud'].get('enabled') is True:
+            try:
+                from .telemetry import start
+                cloud = start(c, time)
+            except Exception:
+                print('Cloud telemetry unavailable')
         watchdog = machine.WDT(timeout=2000); last_display = None
         while True:
             now = time.ticks_ms(); gateway.step(now)
+            if cloud is not None and cloud.due(now): cloud.offer(now, gateway.state())
             if display and (last_display is None or time.ticks_diff(now, last_display) >= 500):
                 display.show(gateway.state()); last_display = now
             watchdog.feed(); await asyncio.sleep_ms(20)
     finally:
         if hardware is not None: hardware.safe()
+        if cloud is not None: cloud.running = False
         if listener is not None: listener.close()
         if ap is not None: ap.active(False)

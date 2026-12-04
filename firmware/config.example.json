@@ -1,4 +1,5 @@
 {
+  "cloud": {"enabled": false, "wifi_ssid": "CHANGE-ME", "wifi_password": "CHANGE-ME", "username": "CHANGE-ME", "key": "CHANGE-ME"},
   "role": "motion",
   "hardware_confirmed": false,
   "allow_clear_path_retreat": false,

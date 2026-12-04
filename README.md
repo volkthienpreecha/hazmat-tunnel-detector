@@ -128,3 +128,5 @@ sensor calibration and chassis tests remain hardware work.
 
 Design craft informed by [Unslop](https://github.com/heydamir/unslop) by Damir
 Sokolovsky (CC BY 4.0), and [Apple Materials guidance](https://developer.apple.com/design/human-interface-guidelines/materials).
+
+For optional Hazard-only cloud telemetry, see [Adafruit IO setup and bench checks](docs/adafruit-io.md).
