@@ -17,6 +17,11 @@ def public_example(path):
     for key in ('ap_password','operator_token'):
         if config.get(key) != 'CHANGE-ME':
             raise ValueError('public example contains non-placeholder credentials: ' + path.name)
+    if "cloud" in config:
+        expected = dict.fromkeys(("wifi_ssid","wifi_password","username","key"), "CHANGE-ME")
+        expected["enabled"] = False
+        if config["cloud"] != expected or config["cloud"]["enabled"] is not False:
+            raise ValueError("invalid public cloud template")
     return config
 
 
@@ -51,6 +56,8 @@ def package(role, output, test=None):
     else:
         shutil.copy(root/'firmware'/role/'main.py', dest/'main.py')
     if role == 'hazard':
+        shutil.copy(root/'firmware/shared/telemetry.py', dest/'shared/telemetry.py')
+        shutil.copy(root/'firmware/hazard/aio-root.der', dest/'aio-root.der')
         (dest/'dashboard').mkdir()
         for name in ('index.html','style.css','app.js'):
             shutil.copy(root/'dashboard'/name, dest/'dashboard'/name)
