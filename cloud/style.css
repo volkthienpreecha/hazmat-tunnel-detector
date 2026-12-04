@@ -1,0 +1,9 @@
+[data-mode="cloud"] main {align-self:start;margin:0 auto}
+[data-mode="cloud"] .readings {grid-template-columns:repeat(4,minmax(0,1fr))}
+[data-mode="cloud"] .sample {margin-top:8px;overflow-wrap:anywhere}
+[data-mode="cloud"] [data-severity="danger"] strong {color:var(--red)}
+[data-mode="cloud"] [data-severity="warning"] strong {color:var(--amber)}
+@media(max-width:900px){
+  [data-mode="cloud"] .readings {grid-template-columns:repeat(2,minmax(0,1fr));row-gap:24px}
+  [data-mode="cloud"] .readings>div:nth-child(odd) {padding-left:0;border-left:0}
+}

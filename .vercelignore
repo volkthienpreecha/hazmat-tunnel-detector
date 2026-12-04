@@ -1,0 +1,14 @@
+*
+!api/
+!api/state.mjs
+!cloud/
+!cloud/index.html
+!cloud/app.js
+!cloud/style.css
+!dashboard/
+!dashboard/style.css
+!tools/
+!tools/build_cloud_dashboard.mjs
+!package.json
+!package-lock.json
+!vercel.json

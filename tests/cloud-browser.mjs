@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import {mkdir, readFile, readdir} from 'node:fs/promises';
+import {chromium} from 'playwright';
+const assets = await readdir('dist').catch(()=>[]);
+assert.deepEqual(assets.sort(), ['app.js','index.html','style.css'], 'hosted output includes only dashboard assets');
+await mkdir('output/playwright',{recursive:true});
+const browser = await chromium.launch();
+try {
+  for (const width of [1440,390]) {
+    const page = await browser.newPage({viewport:{width,height:850}});
+    const requests = [];
+    const errors = [];
+    page.on('pageerror',e=>errors.push(e.message));
+    await page.clock.install({time:new Date('2026-12-03T12:00:00Z')});
+    const keys = ['gas-level','temperature','hazard-status','fan-status'];
+    let status = 200;
+    const feeds = Object.fromEntries(keys.map(k=>[k,{value:null,status:'empty',sampledAt:null}]));
+    let checkedAt='2026-12-03T12:00:00Z';
+    await page.route('http://fixture.test/**',async route=>{
+      const path = new URL(route.request().url()).pathname;
+      if (path.startsWith('/api/')) {
+        requests.push([path, route.request().method()]);
+        return route.fulfill({status,json:{mode:'cloud',feeds,checkedAt,freshnessMs:30000}});
+      }
+      const asset = path==='/'?'index.html':path.slice(1);
+      return route.fulfill({body:await readFile('dist/'+asset),contentType:{'index.html':'text/html','style.css':'text/css','app.js':'application/javascript'}[asset]});
+    });
+    await page.goto('http://fixture.test/');
+    await page.getByText('No samples received', {exact:false}).first().waitFor();
+    await page.screenshot({path:'output/playwright/cloud-empty-'+width+'.png',fullPage:true});
+    feeds.temperature={status:'fresh',value:23.5,sampledAt:'2026-12-03T12:00:09Z'};
+    feeds['hazard-status']={status:'fresh',value:'normal',sampledAt:'2026-12-03T11:59:42Z'};
+    checkedAt='2026-12-03T12:00:10Z';
+    await page.clock.runFor(10000);
+    await page.locator('#hazard-status strong').getByText('normal',{exact:true}).waitFor();
+    assert.match(await page.locator('#notice').innerText(),/partial/i);
+    assert.equal(await page.locator('#temperature strong').innerText(),'23.5');
+    await page.screenshot({path:'output/playwright/cloud-partial-'+width+'.png',fullPage:true});
+    await page.clock.runFor(4000);
+    assert.match(await page.locator('#hazard-status').innerText(),/stale/i);
+    assert.equal(await page.locator('#hazard-status strong').innerText(),'—');
+    status=502;
+    await page.clock.runFor(6500);
+    await page.getByText('Cloud connection unavailable',{exact:true}).waitFor();
+    assert.equal(await page.locator('button,input,select').count(),0);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('ArrowUp');
+    assert.ok(requests.every(([path,method])=>path==='/api/state'&&method==='GET'));
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    assert.deepEqual(errors,[]);
+    await page.close();
+  }
+} finally { await browser.close(); }
