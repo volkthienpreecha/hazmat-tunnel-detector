@@ -28,8 +28,8 @@ function render() {
   else if (!snapshot) message = 'Connecting to Adafruit IO…';
   else if (all('empty')) message = 'No samples received from the rover.';
   else if (all('fresh')) message = 'All four feeds have recent samples.';
-  else if (states.includes('stale')) message = 'Telemetry includes stale readings. Check individual sample times.';
-  else message = 'Partial telemetry. Check individual feed status.';
+  else if (states.includes('stale')) message = 'Stale readings.';
+  else message = 'Partial telemetry.';
   if (notice.textContent !== message) notice.textContent = message;
 }
 
