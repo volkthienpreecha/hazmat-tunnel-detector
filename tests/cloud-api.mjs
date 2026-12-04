@@ -9,7 +9,7 @@ const api = await import('../api/state.mjs').catch(error => {
   return {};
 });
 
-async function run(rows, method='GET', key='fixture-key') {
+async function run(rows, method='GET', key='fixture-key', clock=()=>now) {
   assert.equal(typeof api.createHandler,'function','cloud HTTP handler exists');
   const calls = [];
   const fetcher = async (url, options) => {
@@ -17,10 +17,11 @@ async function run(rows, method='GET', key='fixture-key') {
     const feed = new URL(url).pathname.split('/').at(-2);
     if (rows[feed] === false) return new Response('fixture-key/private-upstream', {status:401});
     if (rows[feed] instanceof Error) throw rows[feed];
-    return Response.json(rows[feed] ?? []);
+    const data = typeof rows[feed] === 'function' ? await rows[feed]() : rows[feed];
+    return Response.json(data ?? []);
   };
   const res = {setHeader(){},status(code){this.code=code;return this},json(body){this.body=body}};
-  await api.createHandler({username:'fixture',key,fetcher,now:()=>now})({method},res);
+  await api.createHandler({username:'fixture',key,fetcher,now:clock})({method},res);
   return {...res,calls};
 }
 test('reads exactly four fixed feeds and keeps distinct sample times', async()=>{
@@ -52,4 +53,20 @@ test('rejects invalid ADC and status payloads and keeps a failed transport isola
   assert.deepEqual(keys.map(k=>r.body.feeds[k].status),['invalid','error','invalid','invalid']);
   assert.deepEqual(keys.map(k=>r.body.feeds[k].value),[null,null,null,null]);
   assert.ok(!JSON.stringify(r.body).includes('private-upstream'));
+});
+
+test('uses the completed snapshot time for stale and future samples', async()=>{
+  let clock = now;
+  const result = await run({
+    'gas-level':row('100',29000),
+    temperature:row('20',-3000),
+    'hazard-status':row('normal',-5000),
+    'fan-status':async()=>{
+      await new Promise(resolve=>setImmediate(resolve));
+      clock += 4000;
+      return row('ON');
+    }
+  },'GET','fixture-key',()=>clock);
+  assert.equal(result.body.checkedAt,'2026-12-03T12:00:04.000Z');
+  assert.deepEqual(keys.map(k=>result.body.feeds[k].status),['stale','fresh','invalid','fresh']);
 });
