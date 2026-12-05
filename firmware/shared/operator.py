@@ -23,7 +23,9 @@ class OperatorGateway:
                 if action=='hello':self.usb.ack(request,True)
                 continue
             if action not in ('stop','disarm'):
-                if not self._fresh(now) or self.remote.get('bench',True):
+                remote=self.remote or {}
+                fan_test=action=='fan' and remote.get('bench') is True and remote.get('fan_installed') is True and remote.get('sensor_status',{}).get('fan',{}).get('state')=='commanded_only'
+                if not self._fresh(now) or (remote.get('bench',True) and not fan_test):
                     self.usb.ack(request,False,'rejected','fresh non-bench rover required');continue
                 if action in ('arm','drive','inspect','reset') and self.remote['hazard']!='normal':
                     self.usb.ack(request,False,'rejected','normal local hazard state required');continue
@@ -59,11 +61,14 @@ class OperatorGateway:
                         self.usb.ack(request,ack['accepted'],'rover')
         self.pending={key:value for key,value in self.pending.items() if elapsed(now,value[1])<500}
         self.probes={key:at for key,at in self.probes.items() if elapsed(now,at)<500}
-        if self.last_heartbeat is None or elapsed(now,self.last_heartbeat)>=100:
+        if self.last_heartbeat is None or elapsed(now,self.last_heartbeat)>=50:
             probe=self.probe_seq;self.probe_seq+=1
             permit=self.remote.get('permit',0) if self.remote else 0
             if self.peer.send('heartbeat',dict(operator_online=self.usb.live(now) and not self.scanning,permit=permit,probe=probe)) is not None:self.probes[probe]=now
             self.last_heartbeat=now
+        # USB requests were already batched, so queued stop priority is retained.
+        # Do not leave the heartbeat permission waiting through another USB tick.
+        self.peer.flush(now)
 
     def state(self,now):
         fresh=self._fresh(now);remote=None

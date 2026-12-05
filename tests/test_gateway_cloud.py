@@ -10,6 +10,15 @@ class GatewayCloudTests(unittest.TestCase):
         from firmware.shared.telemetry import feeds
         self.assertEqual(feeds(dict(hazard='unavailable',fan_installed=True,fan=None,bench=True))['fan-status'],'OUTPUT_DISABLED')
 
+    def test_selected_fan_test_reports_commanded_on_off_without_changing_sensor_bench(self):
+        from firmware.shared.telemetry import feeds
+        state=dict(hazard='unavailable',fan_installed=True,fan=True,bench=True,
+                   sensor_status=dict(fan=dict(state='commanded_only',age_ms=None)))
+        self.assertEqual(feeds(state)['fan-status'],'ON')
+        state['fan']=False;self.assertEqual(feeds(state)['fan-status'],'OFF')
+        state['sensor_status']['fan']['state']='output_disabled'
+        self.assertEqual(feeds(state)['fan-status'],'OUTPUT_DISABLED')
+
     def test_gateway_snapshot_expires_before_publication(self):
         box=Mailbox(lambda a,b:a-b)
         box.offer(100,dict(hazard='normal',fan=True,source_max_age_ms=200,temperature_c=23,sensors={}))

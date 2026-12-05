@@ -1,5 +1,9 @@
 # ESP-NOW Operator Gateway Implementation Plan
 
+Current assembled motor wiring supersedes the earlier shared-channel/STBY14
+proposal: see [final bring-up](../../final-bringup-results.md).
+
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans for coupled integration; bounded isolated worker patches may be consumed by the integration owner.
 
 **Goal:** Combined rover + encrypted radio/USB externalgateway and browsercontrols, preserving existingcloudfeedvisualization.

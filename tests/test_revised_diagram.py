@@ -12,6 +12,7 @@ from firmware.shared.sensors import SensorReader
 from firmware.shared.control import Hazard
 from firmware.bringup.motor_test import MotorTest
 from firmware.hazard.gateway import Gateway
+from firmware.shared.diagnostics import HazardSensors
 
 
 def crc8(data):
@@ -54,14 +55,49 @@ class FakeDS:
         return self.value
 
 
+class HeldLowPin:
+    def __init__(self): self.stuck = True; self.level = 0
+    def value(self, value=None):
+        if value is not None: self.level = value
+        return 0 if self.stuck else self.level
+
+
 class RevisedDiagramTests(unittest.TestCase):
     def ds_reader(self, now=0):
         driver = FakeDS(); clock = Clock(now); machine = FakeMachine()
-        wire = types.SimpleNamespace(scan=lambda: driver.roms, crc8=crc8)
+        wire = types.SimpleNamespace(scan=lambda: driver.roms, crc8=crc8,
+                                     pin=machine.Pin(6))
+        driver.wire = wire
         modules = dict(onewire=types.SimpleNamespace(OneWire=lambda pin: wire),
                        ds18x20=types.SimpleNamespace(DS18X20=lambda wire: driver))
         context = patch.dict(sys.modules, modules); context.start(); self.addCleanup(context.stop)
         return SensorReader(ds_config(), machine, clock), driver, clock
+
+    def test_ds_held_low_data_faults_and_recovers_without_reusing_temperature(self):
+        reader, driver, clock = self.ds_reader()
+        line = HeldLowPin(); driver.wire.pin = line
+        with self.assertRaises(ValueError): reader.read('temperature')
+        line.stuck = False
+        self.assertIsNone(reader.read('temperature')['temperature_c'])
+        clock.sleep_ms(750)
+        self.assertEqual(reader.read('temperature')['temperature_c'], 24.5)
+        line.stuck = True; clock.sleep_ms(750)
+        with self.assertRaises(ValueError): reader.read('temperature')
+        line.stuck = False
+        self.assertIsNone(reader.read('temperature')['temperature_c'])
+
+    def test_held_low_temperature_bus_keeps_gas_and_distance_results_available(self):
+        reader, driver, clock = self.ds_reader()
+        driver.wire.pin = HeldLowPin()
+        c = ds_config(); c['pins'].update(trig=11, echo=12)
+        c.update(ultrasonic_location='hazard', ultrasonic_model='RCWL-1601', gas_powered=True)
+        sensors = HazardSensors(c, FakeMachine(), clock)
+        result = sensors.read()
+        self.assertEqual(result['sensor_status']['temperature']['state'], 'fault')
+        self.assertIsNone(result['temperature_c'])
+        self.assertEqual(result['gas_raw'], 12000)
+        self.assertEqual(result['distance_cm'], 100)
+        self.assertTrue(result['distance_valid'])
 
     def test_standby_is_low_before_pwm_and_on_stop_or_failure(self):
         machine = FakeMachine(); motors = MotorBank(tb_config(), machine)
@@ -180,8 +216,9 @@ class RevisedDiagramTests(unittest.TestCase):
                 self.assertEqual(c['radio']['auth_key'],'CHANGE-ME')
                 if c['role']=='gateway':self.assertEqual(c['pins'],{})
                 else:
-                    self.assertEqual(c['motor_standby_mode'],'gpio');self.assertEqual(c['pins']['motor_standby'],14)
-                    self.assertFalse(c['standby_pulldown_confirmed']);self.assertFalse(c['range_guard_confirmed'])
+                    self.assertEqual(c['motor_standby_mode'],'hardwired_high');self.assertNotIn('motor_standby',c['pins'])
+                    self.assertEqual(c['pins']['motor_left_pwm'],16);self.assertEqual(c['pins']['motor_right_pwm'],8)
+                    self.assertFalse(c['standby_hardwired_confirmed']);self.assertFalse(c['range_guard_confirmed'])
 
 
 if __name__ == '__main__': unittest.main()

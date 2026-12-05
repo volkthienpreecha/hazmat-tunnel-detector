@@ -17,10 +17,21 @@ class RemotePackagingTests(unittest.TestCase):
                 if role=='rover':
                     self.assertEqual(c['pins']['servo'],35);self.assertEqual(c['pins']['fan'],9)
                     self.assertIs(c['display']['enabled'],False)
+                    self.assertEqual(c['motor_layout'],'dual_channel');self.assertEqual(c['motor_standby_mode'],'hardwired_high')
+                    self.assertEqual([c['pins'][k] for k in ('motor_left_pwm','motor_left_a','motor_left_b','motor_right_pwm','motor_right_a','motor_right_b')],[16,17,18,8,14,15])
+                    self.assertFalse(c['fan_test_confirmed']);self.assertFalse(c['fan_powered'])
                 for name in ('wireless','radio','rover','operator','usb','remote_apps','demo'):
                     self.assertTrue((dest/'shared'/(name+'.py')).exists())
                 self.assertEqual((dest/'shared/telemetry.py').exists(),role=='gateway')
                 self.assertFalse((dest/'config.local.json').exists())
+
+    def test_individual_rover_bringup_package_is_inert_and_uses_dual_profile(self):
+        with tempfile.TemporaryDirectory() as temp:
+            dest=package('bringup',pathlib.Path(temp)/'single',test='rover_test')
+            c=json.loads((dest/'config.example.json').read_text())
+            self.assertEqual(c['role'],'rover');self.assertEqual(c['motor_layout'],'dual_channel')
+            self.assertIn('no actuators started',(dest/'main.py').read_text())
+            self.assertTrue((dest/'bringup/rover_test.py').exists());self.assertFalse(c['bench_confirmed'])
 
     def test_paired_private_filenames_are_ignored_outside_artifacts(self):
         for name in ('pairing/rover.config.local.json','pairing/gateway.config.local.json'):

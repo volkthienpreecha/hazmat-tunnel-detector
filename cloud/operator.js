@@ -176,6 +176,9 @@
   const radioFresh = () => usbFresh() && state.radio_connected && wirelessAge() <= freshMs &&
     bootId(state.rover_session) && integer(state.channel,1,11) && state.rover !== null;
   const motion = () => state?.rover?.motion;
+  const fanTest = () => state?.bench===true && state.rover?.fan_installed===true &&
+    typeof state.rover.fan==='boolean' && state.rover.sensor_status?.fan?.state==='commanded_only';
+  const fanLabel = payload => fanTest() ? (payload.on?'Fan test on':'Fan test off') : (payload.on?'Force fan on':'Automatic fan mode');
   const rangeReady = () => {
     const sensor = state?.rover?.sensors;
     return sensor?.distance_valid === true && number(sensor.distance_cm,2,450) &&
@@ -230,7 +233,7 @@
     }
     if (action==='arm') arm = record;
     if (action==='reset') resetAccepted = false;
-    const label = actionLabels[action] || (payload.on?'Force fan on':'Automatic fan mode');
+    const label = actionLabels[action] || fanLabel(payload);
     report(label+' requested.');
     const guards = {arm:armConditions,inspect:canInspect,reset:canReset,fan:canFan};
     const dispatched = send(action,payload,seq=>{
@@ -387,7 +390,7 @@
     const record = pending.get(item.request_seq);
     if (!record || clock()-record.at>ackMs) return;
     const {action,payload} = record;
-    const label = actionLabels[action] || (payload.on?'Force fan on':'Automatic fan mode');
+    const label = actionLabels[action] || fanLabel(payload);
     if (item.stage==='queued' && item.accepted) {
       report(label+' queued by gateway. Waiting for the rover.');
       return;
@@ -555,7 +558,8 @@
     motion().latched===false && motion().armed===false;
   const canArm = () => armConditions() && !arm;
   const canReset = () => healthy() && motion().latched===true && !pendingAction('reset');
-  const canFan = () => active() && radioFresh() && state.bench===false && state.rover.fan_installed===true;
+  const canFan = () => active() && radioFresh() && state.rover.fan_installed===true &&
+    (state.bench===false || (fanTest() && motion()?.latched===false));
   const canInspect = () => driveReady() && !held && motion().throttle===0 && !pendingAction('inspect');
 
   function timing() {
@@ -650,7 +654,7 @@
           !active() ? 'USB controls paused while this tab is inactive.' :
             !authenticated ? 'Waiting for USB gateway handshake.' :
               !local ? (state ? 'USB telemetry is stale.' : 'Waiting for USB telemetry.') :
-                state.bench ? 'USB live · Stationary bench' : 'USB telemetry live.';
+                fanTest() ? 'USB live · Fan test only' : state.bench ? 'USB live · Stationary bench' : 'USB telemetry live.';
     setText($('status'),linkLabel);
     $('status').dataset.state = local ? 'live' : open ? 'warning' : '';
     setText($('connect'),open ? 'Disconnect USB gateway' : 'Connect USB gateway');
@@ -672,7 +676,10 @@
     $('reset').disabled = !canReset();
     for (const button of buttons) button.disabled = !driveReady() || pendingAction('inspect');
     $('fan-on').disabled = $('fan-auto').disabled = !canFan();
-    setText($('fan-status'),!rover ? 'Waiting for local fan telemetry.' :
+    setText($('fan-on'),fanTest()?'Test fan on · 5 s':'Force fan on');
+    setText($('fan-auto'),fanTest()?'Fan off':'Return fan to automatic');
+    setText($('fan-status'),!rover ? 'Waiting for local fan telemetry.' : fanTest() ?
+      'Fan-only bench · Output '+(rover.fan?'on':'off')+'. Stops within 5 s or on link loss. Propulsion disabled.' :
       !rover.fan_installed ? 'Fan unavailable.' : typeof rover.fan!=='boolean' ? 'Fan output unavailable.' : rover.fan ? 'Fan output on.' : 'Fan output off.');
     renderDemo();
   }

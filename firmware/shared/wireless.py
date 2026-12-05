@@ -209,8 +209,11 @@ class RadioPeer:
             if self.transport.send(packet):self.pending=None
         except OSError:self.errors+=1
 
+    def flush(self,now):
+        self.now=now;self._flush()
+
     def poll(self,now):
-        self.now=now;self._flush();out=[]
+        self.flush(now);out=[]
         for _ in range(4):
             mac,data=self.transport.recv()
             if mac is None:break

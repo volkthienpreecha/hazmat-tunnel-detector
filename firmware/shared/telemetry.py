@@ -37,7 +37,9 @@ def options(config):
 
 
 def feeds(state):
-    result = {'hazard-status': state['hazard'], 'fan-status': 'NOT_INSTALLED' if state.get('fan_installed') is False else 'OUTPUT_DISABLED' if (state.get('diagnostic') is True or state.get('bench') is True) else 'ON' if state['fan'] else 'OFF'}
+    fan_test=state.get('bench') is True and type(state.get('fan')) is bool and state.get('sensor_status',{}).get('fan',{}).get('state')=='commanded_only'
+    disabled=(state.get('diagnostic') is True or state.get('bench') is True) and not fan_test
+    result = {'hazard-status': state['hazard'], 'fan-status': 'NOT_INSTALLED' if state.get('fan_installed') is False else 'OUTPUT_DISABLED' if disabled else 'ON' if state['fan'] else 'OFF'}
     for name, key, low, high in (('gas_raw', 'gas-level', 1, 65534), ('temperature_c', 'temperature', -40, 125)):
         value = state.get(name)
         if type(value) in (int, float) and low <= value <= high:

@@ -22,14 +22,16 @@ The dashboard shows cloud and local USB freshness independently.
 
 | Rover signal | GPIO | Connection |
 | --- | ---: | --- |
-| MQ-2 ADC | 5 | Protected, measured divider; sensor currently unavailable |
+| MQ-2 ADC | 5 | Raw ADC; power/divider/calibration verification pending |
 | DS18B20 DQ | 6 | Existing 3.3V supply/pull-up |
 | Fan MOSFET control | 9 (D9) | MOSFET input; switching acceptance still required |
 | RCWL-1601 TRIG / ECHO | 11 / 12 | Existing verified sensor wiring |
-| Motor PWMA | 17 | TB6612FNG channel A PWM, 1 kHz |
-| Motor AIN1 / AIN2 | 16 / 10 | Direction outputs |
+| Motor PWMA | 16 | TB6612FNG channel A PWM, 1 kHz |
+| Motor AIN1 / AIN2 | 17 / 18 | Channel A direction outputs |
+| Motor PWMB | 8 | TB6612FNG channel B PWM, 1 kHz |
+| Motor BIN1 / BIN2 | 14 / 15 | Channel B direction outputs |
 | Steering signal | 35 (MOSI/D35) | 50 Hz servo PWM; TFT must remain disabled |
-| Motor STBY | 14 | TB6612 STBY, external pull-down to GND |
+| Motor STBY | No GPIO | Physically tied to3.3V, as confirmed by user |
 
 GPIO35 is the Feather MOSI pin. The current rover profile assigns it to steering
 and requires `display.enabled: false`; validation rejects a servo/TFT conflict
@@ -41,7 +43,10 @@ new wiring. This source change does not flash an already-running board: its
 private config must also select servo35 when uploading the matching new package.
 
 No motor, sensor or servo connects to the external gateway. ESP-NOW needs no
-inter-board UART wiring. Do not attach GPIO14 to the old STBY-to-3.3V connection.
+inter-board UART wiring. GPIO14 is BIN1 and must not share the STBY-to-3.3V net.
+Each motor uses its own channel output pair AO1/AO2 or BO1/BO2. There is no
+GPIO standby cutoff in this wiring; verify reset, power-loss and actual stopping
+behavior. Normal stops clear both PWM channels and all four direction outputs.
 Load power remains disconnected during communication tests. USB power does not
 establish that the future motor/servo/fan power system is safe.
 
@@ -132,24 +137,25 @@ the local live view. Never send control commands via feeds.
 
 ## Electrical acceptance before a moving demo
 
-1. Verify exact TT motor rated voltage and combined startup/stall current against
-   TB6612 channel, board, wiring and thermal limits. Parallel channel A is a
-   proposed layout, not approved. If separate channels are needed, implement and
-   verify the corresponding wiring/configuration; the combined role currently
-   validates the shared-channel layout. PWM duty limitation does not make an
-   excessive supply voltage safe.
+1. Verify exact motor rated voltage and each motor’s startup/stall current
+   against its TB6612 channel, board, wiring and shared thermal limits. This
+   profile uses one motor per channel. PWM duty limitation does not make an
+   excessive supply voltage safe; a nominal battery voltage is not its maximum
+   charged voltage. User-reported voltages are recorded separately from measured
+   driver-terminal and loaded values.
 2. Install the regulated supply, suitable fuse, distribution, common ground and
    decoupling. Verify supply voltage under motor/servo/fan/heater load and power
    isolation before simultaneous external power and USB. Do not use breadboard
    current paths or the ESP32 regulator for motor/servo power.
-3. With loads disconnected, measure GPIO17 PWM, GPIO16/10 direction and GPIO35
-   50 Hz pulses; verify STBY14 stays low on boot, reset, disarm and failure. Use
+3. With loads disconnected, measure GPIO16/8 PWM, GPIO17/18 and14/15 direction,
+   and GPIO35 50 Hz pulses. Verify STBY is on the intended3.3V logic rail and
+   both PWM/direction groups stop safely on boot, reset, disarm and failure. Use
    the standalone signal test with a copy of the **rover** bench config as shown
    below. Legacy Motion configs select the old GPIO5/9/10 map.
 4. Verify wheels raised first, reversal dead time, actual stop, servo bounds with
    linkage detached, then guarded clearance tests. Verify MQ-2 divider,
    conditioning/calibration and fan switching/airflow. Production currently
-   requires these actual gas/fan and range/standby confirmations; do not set flags
+   requires actual gas/fan and range/hardwired-standby confirmations; do not set flags
    merely to bypass missing components.
 5. Only after documented measurements, create the private production config and
    explicitly set applicable confirmations. Begin with a short supervised run,
@@ -169,17 +175,53 @@ Disconnect the driver and servo signal leads as well as all load power. At REPL:
 ```python
 from bringup.signal_test import SignalTest
 test = SignalTest(loads_disconnected=True)  # explicit physical fact, per invocation
-test.motor_pwm(.25, 1000)  # GPIO17: 1kHz,25%; directions low; STBY14 low
-test.direction(1, 1000)   # GPIO16 high,10 low; PWM17 low; STBY14 low
-test.direction(-1, 1000)  # GPIO16 low,10 high; PWM17 low; STBY14 low
+test.motor_pwm(.25, 1000, channel='left')  # GPIO16:1kHz,25%; other channel low
+test.direction(1, 1000, channel='left')    # GPIO17 high,18 low; PWM16 low
+test.direction(-1, 1000, channel='right')  # GPIO14 low,15 high; PWM8 low
 test.servo(1500, 1000)    # GPIO35:50Hz,1.5ms pulse
 test.stop()
 ```
 
 Each call finishes by clearing/deinitializing its outputs, including interruption.
-The constructor touches no GPIO. It neither changes hardware confirmation flags
-nor enables the driver. Use an oscilloscope for frequency/pulse-width verification;
+The constructor touches no GPIO and no hardware confirmation flags are changed.
+STBY is already physically high; these measurements require the driver and servo
+signal leads and load supplies to be disconnected. Use an oscilloscope for frequency/pulse-width verification;
 a multimeter can check direction levels and approximate PWM average voltage.
+
+## Isolated actuator bring-up
+
+After the electrical setup has been checked and the rover is secured, package
+`bringup --test rover_test` with the exact private dual-channel rover bench config.
+The package starts no outputs. At REPL, issue one confirmed, finite test at a time:
+
+```python
+from bringup.rover_test import RoverTest
+check = RoverTest()  # inert; hardware_confirmed and bench_confirmed stay false
+check.fan(1000, confirmed=True)              # fan only, requires fan power/install flags
+check.servo(1500, 500, confirmed=True)        # servo only, then PWM off
+check.motor('left', .15, 250, confirmed=True) # channel A only, ≤20%, ≤500ms
+check.motor('right', .15, 250, confirmed=True)# channel B only, after A verified stopped
+check.stop()
+```
+
+Do not run those lines as an unattended sequence. Confirm each physical result
+before the next pulse; stop on unexpected motion, heat, supply sag or faults.
+The helper retains the motor adapter to preserve100ms reversal dead time and
+latches cleanup failures. These commands report requested outputs, not motor
+current, physical rotation or calibrated gas concentration.
+
+For a browser-only fan diagnostic, explicitly select private `rover_mode:
+"fan_test"`, with `fan_installed`, `fan_powered`, and `fan_test_confirmed` true
+only after confirming that test setup. Global hardware/bench confirmations stay
+false. This mode constructs only the fan output, starting OFF. The local panel
+provides **Test fan on · 5 s** and **Fan off**. Repeated ON requests cannot extend
+an existing pulse; it turns off on its deadline, disarm, emergency stop, lost USB
+lease or radio link. Arm, driving, steering and inspection remain blocked.
+`fan_test_confirmed` permits this isolated test; it does not certify airflow or a
+passed hardware test. Normal production retains automatic fan demand OR manual
+force-on, so a manual command cannot suppress automatic ventilation.
+
+See [actual results and unresolved electrical checks](final-bringup-results.md).
 
 ## Recovery
 

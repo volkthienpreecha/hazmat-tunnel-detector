@@ -4,7 +4,7 @@ import json
 import pathlib
 import shutil
 
-TESTS = ('signal_test','blink','motor_test','servo_test','fan_test','sensor_test','uart_test','wifi_test','temperature_test','ultrasonic_test','gas_test')
+TESTS = ('rover_test','signal_test','blink','motor_test','servo_test','fan_test','sensor_test','uart_test','wifi_test','temperature_test','ultrasonic_test','gas_test')
 SHARED = ('__init__','protocol','demo','control','boards','actuators','sensors','temperature','diagnostics','hardware',
           'runtime','bench','wireless','radio','usb','rover','operator','remote_apps','http','display','wifi','apps')
 BOARDS = ('adafruit_feather_esp32s3_tft','adafruit_feather_esp32s3_reverse_tft')
@@ -14,7 +14,7 @@ def public_example(path):
     config = json.loads(path.read_text())
     if config.get('hardware_confirmed') is not False or config.get('bench_confirmed') is not False:
         raise ValueError('shipped examples must remain hardware/bench unconfirmed')
-    for key in ('diagnostic_confirmed','range_guard_confirmed','standby_pulldown_confirmed'):
+    for key in ('diagnostic_confirmed','range_guard_confirmed','standby_pulldown_confirmed','standby_hardwired_confirmed','fan_test_confirmed'):
         if key in config and config[key] is not False:raise ValueError('public confirmation must remain false: '+key)
     if 'radio' in config:
         for key in ('peer_mac','pmk','lmk','auth_key'):
@@ -46,12 +46,13 @@ def package(role, output, test=None):
         name='adafruit_feather_esp32s3_tft.'+board_role+'.json'
         examples[name]=public_example(root/'firmware/configs'/name)
     if role in ('rover','gateway'):config=dict(examples['adafruit_feather_esp32s3_tft.'+role+'.json'])
+    elif test=='rover_test':config=dict(examples['adafruit_feather_esp32s3_tft.rover.json'])
     dest.mkdir(parents=True)
     (dest/'shared').mkdir()
     for name in SHARED:
         shutil.copy(root/'firmware/shared'/(name+'.py'), dest/'shared'/(name+'.py'))
     shutil.copy(root/'firmware/boot.py', dest/'boot.py')
-    config['role'] = role if role in ('rover','gateway') else 'hazard' if role == 'hazard' or test in ('fan_test','wifi_test','temperature_test','ultrasonic_test','gas_test') else 'motion'
+    config['role'] = 'rover' if test=='rover_test' else role if role in ('rover','gateway') else 'hazard' if role == 'hazard' or test in ('fan_test','wifi_test','temperature_test','ultrasonic_test','gas_test') else 'motion'
     (dest/'config.example.json').write_text(json.dumps(config, indent=2)+'\n')
     (dest/'configs').mkdir()
     for name, example in examples.items():

@@ -14,11 +14,13 @@
     "fan": 9,
     "trig": 11,
     "echo": 12,
-    "motor_pwm": 17,
-    "motor_a": 16,
-    "motor_b": 10,
     "servo": 35,
-    "motor_standby": 14
+    "motor_left_pwm": 16,
+    "motor_left_a": 17,
+    "motor_left_b": 18,
+    "motor_right_pwm": 8,
+    "motor_right_a": 14,
+    "motor_right_b": 15
   },
   "display": {
     "enabled": false,
@@ -43,10 +45,8 @@
   "servo_max_us": 1600,
   "servo_inverted": false,
   "motor_driver": "TB6612FNG",
-  "motor_layout": "single_channel_parallel",
-  "motor_standby_mode": "gpio",
-  "motor_inverted": false,
-  "motor_pwm_limit": 0.2,
+  "motor_layout": "dual_channel",
+  "motor_standby_mode": "hardwired_high",
   "demo_timing": {
     "forward_ms": 8000,
     "dwell_ms": 5000,
@@ -55,7 +55,6 @@
   },
   "rover_mode": "bench",
   "diagnostic_confirmed": false,
-  "standby_pulldown_confirmed": false,
   "range_guard_confirmed": false,
   "temperature_model": "DS18B20",
   "ultrasonic_model": "RCWL-1601",
@@ -74,5 +73,12 @@
     "lmk": "CHANGE-ME",
     "auth_key": "CHANGE-ME",
     "channel": 6
-  }
+  },
+  "motor_left_inverted": false,
+  "motor_right_inverted": false,
+  "motor_left_pwm_limit": 0.2,
+  "motor_right_pwm_limit": 0.2,
+  "standby_hardwired_confirmed": false,
+  "fan_powered": false,
+  "fan_test_confirmed": false
 }

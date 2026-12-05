@@ -476,7 +476,31 @@ async function testCompactDeviceState(browser) {
   } finally { await page.close(); }
 }
 
+async function testIsolatedFanBench(browser) {
+  const {page,errors}=await openConsole(browser);
+  try{
+    await handshake(page,'native',snapshot({bench:true}));
+    const local=snapshot({bench:true},{hazard:'unavailable',fan_installed:true,fan:false,
+      sensor_status:{fan:{state:'commanded_only',age_ms:null}}});
+    await receive(page,local);
+    const on=page.getByRole('button',{name:'Test fan on · 5 s',exact:true});
+    assert.equal(await on.isEnabled(),true);
+    assert.equal(await armButton(page).isDisabled(),true);
+    assert.equal(await page.locator('#usb-inspect').isDisabled(),true);
+    await on.click();assert.deepEqual((await request(page,'fan')).payload,{on:true});
+    await ack(page,(await request(page,'fan')).seq);
+    await page.getByRole('button',{name:'Fan off',exact:true}).click();
+    assert.deepEqual((await request(page,'fan')).payload,{on:false});
+    await receive(page,snapshot({bench:true},{sensor_status:{fan:{state:'output_disabled',age_ms:null}}}));
+    assert.equal(await page.locator('#usb-fan-on').isDisabled(),true,'ordinary sensor bench cannot run fan');
+    await receive(page,local);await page.clock.runFor(600);
+    assert.equal(await page.locator('#usb-fan-on').isDisabled(),true,'stale fan capability cannot energize fan');
+    assert.deepEqual(errors,[]);
+  }finally{await page.close()}
+}
+
 export async function runSerialControlTests(browser) {
+  await testIsolatedFanBench(browser);
   await testBenchTimingDraft(browser);
   await testCompactDeviceState(browser);
   await testDriveAndFocus(browser);

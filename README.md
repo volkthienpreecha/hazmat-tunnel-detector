@@ -12,9 +12,9 @@ commands. The gateway has no motor or sensor GPIOs. Both installed boards remain
 in USB-powered bench mode with propulsion and servo outputs disabled.
 
 Use the [current architecture, wiring and deployment guide](docs/espnow-deployment.md)
-and [recorded bench results](docs/espnow-results.md). This architecture moves motor
-PWM/AIN1/AIN2 to rover GPIO17/16/10 and adds GPIO14 standby with a physical
-pull-down. Steering uses GPIO35 (MOSI, with TFT disabled); the fan MOSFET signal
+and [recorded bench results](docs/espnow-results.md). This architecture uses two TB6612 channels: A PWM/AIN1/AIN2 on GPIO16/17/18,
+B PWM/BIN1/BIN2 on GPIO8/14/15. STBY is physically tied to3.3V and has no
+control GPIO. Steering uses GPIO35 (MOSI, with TFT disabled); the fan MOSFET signal
 uses D9/GPIO9. **The older Motion GPIO5/9/10 wiring below is legacy.**
 
 The hosted dashboard includes a local USB operator panel. In Chrome, select the
@@ -23,6 +23,10 @@ then explicitly arm and start an inspection after hardware acceptance. Defaults
 are 8 seconds forward and 5 seconds stopped; optional return uses actual entry
 time and requires a separately confirmed clear rear path. Bench mode deliberately
 prevents arming or starting a moving demo.
+
+For the current assembled wiring and actual test outcomes, see the
+[final bring-up report](docs/final-bringup-results.md). Individual fan/servo/motor
+tests are finite; failed hardware tests do not unlock production driving.
 
 ## Live local demo: no internet required
 

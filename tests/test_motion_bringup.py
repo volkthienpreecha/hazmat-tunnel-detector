@@ -140,24 +140,22 @@ class SignalTests(unittest.TestCase):
         self.assertTrue(all(p.level==0 for p in machine.pins.values()))
         self.assertFalse(test.c['hardware_confirmed']);self.assertFalse(test.c['bench_confirmed'])
 
-    def test_combined_rover_signals_preserve_sensor_pins_and_hold_standby_low(self):
+    def test_combined_rover_signals_preserve_sensor_pins_and_keep_other_channel_low(self):
         from firmware.bringup.signal_test import SignalTest
-        c=motion_config();c.update(role='rover',rover_mode='bench')
-        c['pins'].update(motor_pwm=17,motor_a=16,motor_b=10,motor_standby=14,servo=35)
-        machine=FakeMachine();test=SignalTest(c,machine,Clock(),loads_disconnected=True)
+        from test_rover_gateway import rover_config
+        c=rover_config();machine=FakeMachine();test=SignalTest(c,machine,Clock(),loads_disconnected=True)
         self.assertEqual(machine.events,[])
-        test.motor_pwm(.25,20);test.direction(1,20);test.servo(1500,20)
-        self.assertEqual(set(machine.pins),{17,16,10,14,35})
-        self.assertTrue(machine.pwms[17].detached);self.assertTrue(machine.pwms[35].detached)
-        self.assertFalse(any(event==('pin',14,1) for event in machine.events))
+        test.motor_pwm(.25,20,channel='left');test.direction(1,20,channel='right');test.servo(1500,20)
+        self.assertEqual(set(machine.pins),{16,17,18,8,14,15,35})
+        self.assertTrue(machine.pwms[16].detached);self.assertTrue(machine.pwms[35].detached)
+        self.assertNotIn(10,machine.pins);self.assertTrue(all(pin.level==0 for pin in machine.pins.values()))
         c['rover_mode']='production'
         with self.assertRaises(ValueError):SignalTest(c,FakeMachine(),Clock(),loads_disconnected=True)
 
     def test_rover_servo35_signal_test_starts_inert_and_cleans_up_50hz_pwm(self):
         from firmware.bringup.signal_test import SignalTest
-        c=motion_config();c.update(role='rover',rover_mode='bench')
-        c['pins'].update(motor_pwm=17,motor_a=16,motor_b=10,motor_standby=14,servo=35)
-        machine=FakeMachine();test=SignalTest(c,machine,Clock(),loads_disconnected=True)
+        from test_rover_gateway import rover_config
+        c=rover_config();machine=FakeMachine();test=SignalTest(c,machine,Clock(),loads_disconnected=True)
         self.assertEqual(machine.events,[])
         test.servo(1500,20)
         self.assertEqual(set(machine.pins),{35});self.assertEqual(machine.pwms[35].freq,50)

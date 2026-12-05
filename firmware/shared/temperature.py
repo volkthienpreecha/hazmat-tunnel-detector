@@ -18,6 +18,13 @@ class DS18B20Reader:
         self.started = None; self.value = None; self.rom = None; self.sample_at = None
 
     def start(self):
+        # A held-low bus can look like repeated ROM-search collisions and keep
+        # scan() busy past the rover watchdog. Release it and fail immediately;
+        # other sensors and the radio must still be able to report this fault.
+        self.bus.pin.value(1)
+        self.clock.sleep_us(100)
+        if not self.bus.pin.value():
+            raise ValueError('temperature data bus held low')
         # DS18X20.scan() filters other families; inspect the raw bus before
         # convert_temp() broadcasts SKIP_ROM to every attached device.
         roms = self.bus.scan()

@@ -1,5 +1,9 @@
 # Connected-board bench results — December 4, 2026
 
+Current assembled motor wiring supersedes the earlier shared-channel/STBY14
+proposal: see [final bring-up](final-bringup-results.md).
+
+
 These are communication and software checks. They do not establish motor,
 servo, fan, supply, gas calibration or tunnel-range acceptance.
 
