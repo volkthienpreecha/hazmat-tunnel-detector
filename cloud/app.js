@@ -1,30 +1,43 @@
 const cards = Array.from(document.querySelectorAll('#environment > div'));
+const local = document.documentElement.dataset.mode === 'local';
+const pollMs = local ? 200 : 10000;
 let snapshot;
 let receivedAt;
+let responseAge = 0;
 let unavailable = false;
+let polling = false;
 
 function render() {
-  const estimatedNow = snapshot ? Date.parse(snapshot.checkedAt) + performance.now() - receivedAt : 0;
+  const estimatedNow = snapshot ? Date.parse(snapshot.checkedAt) + responseAge + performance.now() - receivedAt : 0;
+  const live = local && !unavailable && snapshot?.radio_connected === true && estimatedNow < Date.parse(snapshot.expiresAt);
   const states = cards.map(card => {
     const feed = snapshot?.feeds[card.id];
     const when = Date.parse(feed?.sampledAt);
     let status = feed?.status;
-    if (status === 'fresh' && estimatedNow - when > snapshot.freshnessMs) status = 'stale';
+    if (status === 'fresh' && (local
+      ? !live || estimatedNow >= Date.parse(feed.expiresAt)
+      : estimatedNow - when > snapshot.freshnessMs)) status = 'stale';
     const current = !unavailable && status === 'fresh';
     card.querySelector('strong').textContent = current ? ({NOT_INSTALLED:'Not installed',OUTPUT_DISABLED:'Output disabled',unavailable:'Unavailable'}[feed.value] || feed.value) : '—';
     card.dataset.severity = current && card.id === 'hazard-status' ? feed.value : '';
     const labels = {fresh:'Sampled',stale:'Stale sample',empty:'No samples received',invalid:'Invalid sample',error:'Feed unavailable'};
-    const label = unavailable ? 'Connection unavailable' : labels[status] || 'Waiting for samples';
-    card.querySelector('.sample').textContent = label + (Number.isFinite(when) ? ' · ' + new Date(when).toLocaleString() : '');
+    const label = unavailable ? 'Connection unavailable' : local && status === 'fresh' ? 'Live' : labels[status] || 'Waiting for samples';
+    const quality = local && feed?.quality === 'uncalibrated' ? ' · uncalibrated' : '';
+    card.querySelector('.sample').textContent = label + quality + (Number.isFinite(when) ? ' · ' + new Date(when).toLocaleString() : '');
     return status;
   });
   const all = state => states.every(s=>s===state);
   const link = document.querySelector('#link-label');
-  link.textContent = unavailable ? 'Cloud disconnected' : snapshot ? 'Adafruit IO connected' : 'Connecting to cloud';
-  document.querySelector('#link-dot').classList.toggle('live', !!snapshot && !unavailable);
+  link.textContent = local ? live ? 'ESP-NOW live' : snapshot || unavailable ? 'Rover link unavailable' : 'Connecting to rover'
+    : unavailable ? 'Cloud disconnected' : snapshot ? 'Adafruit IO connected' : 'Connecting to cloud';
+  document.querySelector('#link-dot').classList.toggle('live', local ? live : !!snapshot && !unavailable);
   const notice = document.querySelector('#notice');
   let message;
-  if (unavailable) message = 'Cloud connection unavailable';
+  if (local) message = unavailable ? 'Local gateway connection unavailable'
+    : !snapshot ? 'Waiting for local telemetry…'
+      : !live ? 'Rover telemetry is stale or unavailable.'
+        : all('fresh') ? 'Live readings from the rover.' : 'Partial live telemetry.';
+  else if (unavailable) message = 'Cloud connection unavailable';
   else if (!snapshot) message = 'Connecting to Adafruit IO…';
   else if (all('empty')) message = 'No samples received from the rover.';
   else if (all('fresh')) message = 'All five feeds have recent samples.';
@@ -34,19 +47,26 @@ function render() {
 }
 
 async function poll() {
+  if (polling) return;
+  polling = true;
+  const started = performance.now();
   try {
-    const response = await fetch('/api/state', {cache:'no-store',signal:AbortSignal.timeout(8000)});
+    const response = await fetch('/api/state', {cache:'no-store',signal:AbortSignal.timeout(local ? 1000 : 8000)});
     if (!response.ok) throw Error();
     const next = await response.json();
-    if (next.mode !== 'cloud' || !next.feeds || !Number.isFinite(Date.parse(next.checkedAt)) || !(next.freshnessMs > 0)) throw Error();
+    if (next.mode !== (local ? 'local' : 'cloud') || !next.feeds || !Number.isFinite(Date.parse(next.checkedAt)) || !(next.freshnessMs > 0)) throw Error();
+    if (local && (!Number.isFinite(Date.parse(next.expiresAt)) || typeof next.radio_connected !== 'boolean')) throw Error();
     snapshot = next;
     receivedAt = performance.now();
+    responseAge = local ? receivedAt - started : 0;
     unavailable = false;
   } catch {
     unavailable = true;
+  } finally {
+    polling = false;
   }
   render();
 }
 poll();
-setInterval(poll,10000);
-setInterval(render,1000);
+setInterval(poll,pollMs);
+setInterval(render,local ? 50 : 1000);

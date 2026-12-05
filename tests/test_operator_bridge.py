@@ -36,4 +36,52 @@ class BridgeTests(unittest.TestCase):
         state['radio_connected']=False;bridge.ingest(encode_usb(state),700)
         self.assertIsNone(cloud_values(bridge,700))
 
+class LocalSnapshotTests(unittest.TestCase):
+    def bridge(self):
+        bridge=Bridge(Port())
+        state=dict(v=1,type='state',gateway_session='b'*16,radio_connected=True,usb_connected=False,peer_age_ms=100,bench=True,
+                   rover=dict(hazard='unavailable',fan_installed=False,fan=None,temperature_c=21.4,gas_raw=176,gas_uv=8000,bench=True,
+                              sensors=dict(distance_cm=37.8,distance_valid=True,distance_age_ms=120),
+                              sensor_status=dict(temperature=dict(state='ok',age_ms=900),gas=dict(state='uncalibrated',age_ms=100),
+                                                 distance=dict(state='ok',age_ms=120),fan=dict(state='not_installed',age_ms=None))))
+        bridge.ingest(encode_usb(state),1000)
+        return bridge
+
+    def test_local_sensor_cards_use_actual_data_without_a_control_lease(self):
+        from tools.operator_bridge import local_state
+        bridge=self.bridge();value=local_state(bridge,1100,1700000000)
+        self.assertEqual(value['mode'],'local');self.assertTrue(value['radio_connected'])
+        for key,reading in (('gas-level',176),('temperature',21.4),('obstacle-distance',37.8),('hazard-status','unavailable'),('fan-status','NOT_INSTALLED')):
+            self.assertEqual(value['feeds'][key]['value'],reading);self.assertEqual(value['feeds'][key]['status'],'fresh')
+        self.assertEqual(value['feeds']['gas-level']['quality'],'uncalibrated')
+        self.assertEqual(value['feeds']['temperature']['sampledAt'],'2023-11-14T22:13:19.000Z')
+        self.assertEqual(value['feeds']['obstacle-distance']['expiresAt'],'2023-11-14T22:13:20.280Z')
+        self.assertEqual(bridge.serial.writes,[]);self.assertIsNone(bridge.last_request)
+
+    def test_polling_cannot_renew_old_data_and_distance_expires_independently(self):
+        from tools.operator_bridge import local_state
+        bridge=self.bridge()
+        first=local_state(bridge,1100,1700000000)
+        later=local_state(bridge,1390,1700000000.29)
+        self.assertEqual(later['feeds']['obstacle-distance']['status'],'stale')
+        self.assertIsNone(later['feeds']['obstacle-distance']['value'])
+        self.assertEqual(later['feeds']['temperature']['status'],'fresh')
+        self.assertEqual(first['feeds']['temperature']['sampledAt'],later['feeds']['temperature']['sampledAt'])
+        expired=local_state(bridge,1400,1700000000.3)
+        self.assertFalse(expired['radio_connected'])
+        self.assertTrue(all(feed['status']=='stale' for feed in expired['feeds'].values()))
+
+    def test_missing_or_invalid_sensor_age_does_not_invent_a_sample(self):
+        from tools.operator_bridge import local_state
+        bridge=self.bridge();bridge.latest['rover']['sensor_status']['temperature']['age_ms']=None
+        value=local_state(bridge,1100,1700000000)
+        self.assertEqual(value['feeds']['temperature']['status'],'invalid');self.assertIsNone(value['feeds']['temperature']['value'])
+        bridge.latest['rover']['gas_raw']=None
+        value=local_state(bridge,1100,1700000000)
+        self.assertEqual(value['feeds']['gas-level']['status'],'empty')
+        bridge.latest['peer_age_ms']=-1
+        self.assertFalse(local_state(bridge,1100,1700000000)['radio_connected'])
+        empty=local_state(Bridge(Port()),1000,1700000000)
+        self.assertTrue(all(feed['status']=='empty' for feed in empty['feeds'].values()))
+
 if __name__=='__main__':unittest.main()

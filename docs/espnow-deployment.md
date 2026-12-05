@@ -80,8 +80,9 @@ temperature/range diagnostics may run. Missing gas/fan data stay unavailable.
 Arming and reset requests are rejected in bench mode; emergency stop and disarm
 remain available for communication checks.
 
-Open the Vercel dashboard in Chrome and click **Connect USB gateway**. Choose
-the external gateway. The panel reports USB handshake, radio age, channel,
+For the demo, open the localhost dashboard served by the serial bridge below,
+then click **Connect USB gateway**. The Vercel page remains optional for cloud
+monitoring or direct Web Serial use. Select the external gateway for Web Serial. The panel reports USB handshake, radio age, channel,
 rover state and acknowledgments. A queued USB reply is distinct from an accepted
 rover reply. Controls require fresh local measurements, safe hazard/range state,
 non-bench hardware, explicit arm and a rover acknowledgment.
@@ -101,19 +102,24 @@ The USB lease is 200 ms; rover permits expire at 250 ms and manual command
 deadline is anchored to a receiver-issued permit at 450 ms. Watchdogs remain
 2 seconds, and motor reversal retains its 100 ms dead time.
 
-If Web Serial is unavailable, use the localhost bridge with `pyserial` installed:
+Use the localhost bridge with `pyserial` installed for the live demo:
 
 ```sh
 npm run build:cloud
 python3 tools/operator_bridge.py IDENTIFIED_GATEWAY_PORT
 ```
 
-Open the printed localhost URL. The bridge serves the same operator panel and
-owns the serial port; the injected transport is selected before native Web Serial.
+Open the printed localhost URL. The main sensor cards read actual gateway data
+every 200 ms without a control lease or internet. Source ages and link loss expire
+old values; MQ-2 is raw/uncalibrated. Temperature updates at its conversion rate.
+The bridge serves the same operator panel and owns the serial port; the injected
+transport is selected before native Web Serial. Sensor viewing does not arm or
+start movement. The installed bench gates remain in force.
 Optional `--cloud-config PRIVATE_CONFIG` publishes existing environmental feeds
 every 15 seconds through the laptop. Disable the gateway cloud publisher first
-to avoid duplicate publishers. Local cloud cards deliberately report unavailable;
-the Vercel page remains the cloud monitor. Never send control commands via feeds.
+to avoid duplicate publishers. Omit that option for a local-only run. Vercel is
+optional cloud monitoring/history; its existing publishing limits do not affect
+the local live view. Never send control commands via feeds.
 
 ## Electrical acceptance before a moving demo
 

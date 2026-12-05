@@ -23,6 +23,31 @@ are 8 seconds forward and 5 seconds stopped; optional return uses actual entry
 time and requires a separately confirmed clear rear path. Bench mode deliberately
 prevents arming or starting a moving demo.
 
+## Live local demo: no internet required
+
+Use the laptop dashboard for the demonstration: rover sensors → ESP-NOW →
+external USB gateway → laptop. The same page shows actual sensor cards and local
+movement controls. Main cards refresh every 200 ms from the serial bridge and
+expire with their source/radio ages. Temperature changes at its sensor conversion
+rate; repeating a display refresh does not create a new measurement.
+
+```sh
+npm run build:cloud
+python3 tools/operator_bridge.py IDENTIFIED_GATEWAY_PORT
+```
+
+The bridge requires `pyserial`. Open [the local console](http://127.0.0.1:8765/).
+Sensor readings appear automatically without acquiring a control lease. Select
+**Connect USB gateway** to open the controls, set forward/sampling durations and,
+only after physical acceptance, arm/start. Opening the page never arms or moves.
+The installed build remains in bench mode, so Arm and Start stay disabled.
+MQ-2 currently publishes raw ADC readings and is uncalibrated.
+
+Vercel and Adafruit IO are optional monitoring/history paths. Omit
+`--cloud-config` for an entirely local run; existing cloud deployment/configs are
+preserved. Use the identified gateway port, not the sensor rover port, and close
+other serial owners such as Thonny before starting the bridge.
+
 ## Hosted monitoring
 
 The Vercel dashboard displays the latest gas, temperature, hazard and fan samples from Adafruit IO. It polls every ten seconds and shows each feed’s sample time. A reading expires after 30 seconds. Empty feeds show dashes until the Hazard board publishes.

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdir, readFile, readdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {runSerialControlTests} from './serial-controls.mjs';
+import {runLocalStreamTests} from './local-stream.mjs';
 const assets = await readdir('dist').catch(()=>[]);
 assert.deepEqual(assets.sort(), ['app.js','index.html','operator.js','style.css'], 'hosted output includes only dashboard assets');
 await mkdir('output/playwright',{recursive:true});
@@ -55,5 +56,6 @@ try {
     assert.deepEqual(errors,[]);
     await page.close();
   }
+  await runLocalStreamTests(browser);
   await runSerialControlTests(browser);
 } finally { await browser.close(); }

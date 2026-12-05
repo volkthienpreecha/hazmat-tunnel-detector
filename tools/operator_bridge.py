@@ -2,6 +2,7 @@
 import argparse
 import base64
 from collections import deque
+from datetime import datetime,timezone
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -87,6 +88,49 @@ def cloud_values(bridge,now):
         return feeds(state)
 
 
+
+def local_state(bridge,now,wall_now):
+    """Read-only sensor snapshot; polling never renews link or measurement ages."""
+    with bridge.lock:
+        value=bridge.latest;at=bridge.latest_at;running=bridge.running
+    checked_ms=int(wall_now*1000)
+    def iso(ms):return datetime.fromtimestamp(ms/1000,timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
+    age=now-at if type(at) is int else None
+    peer=value.get('peer_age_ms') if isinstance(value,dict) else None
+    age_valid=type(age) is int and age>=0 and type(peer) is int and peer>=0
+    link_age=age+peer if age_valid else None
+    live=running and age_valid and link_age<500 and value.get('radio_connected') is True
+    raw=value.get('rover') if isinstance(value,dict) else None
+    if not isinstance(raw,dict):raw=None
+    try:values=feeds(raw) if raw is not None else {}
+    except (KeyError,TypeError,AttributeError):values={}
+    statuses=raw.get('sensor_status',{}) if raw is not None else {}
+    sensors=raw.get('sensors',{}) if raw is not None else {}
+    link_left=500-link_age if live else 0
+    out={}
+    fields=(('gas-level','gas',500),('temperature','temperature',2000),('obstacle-distance','distance',500),
+            ('hazard-status',None,500),('fan-status',None,500))
+    for key,sensor,limit in fields:
+        status=statuses.get(sensor,{}) if isinstance(statuses,dict) and sensor else {}
+        source=status.get('age_ms') if isinstance(status,dict) else None
+        if sensor=='distance':source=sensors.get('distance_age_ms') if isinstance(sensors,dict) else None
+        if sensor is None:source=peer
+        source=source+age if type(source) is int and source>=0 and type(age) is int and age>=0 else None
+        reading=values.get(key)
+        state='fresh'
+        if raw is None:state='empty'
+        elif not live:state='stale'
+        elif reading is None:state='empty'
+        elif source is None:state='invalid'
+        elif source>=limit:state='stale'
+        left=min(link_left,limit-source) if source is not None and state=='fresh' else 0
+        out[key]=dict(status=state,value=reading if state=='fresh' else None,
+                      sampledAt=iso(checked_ms-source) if source is not None else None,
+                      expiresAt=iso(checked_ms+max(0,left)),quality=status.get('state') if isinstance(status,dict) else None)
+    return dict(mode='local',checkedAt=iso(checked_ms),freshnessMs=500,radio_connected=bool(live),
+                expiresAt=iso(checked_ms+max(0,link_left)),feeds=out)
+
+
 def cloud_loop(bridge,config):
     while bridge.running:
         started=time.monotonic();values=cloud_values(bridge,int(started*1000))
@@ -122,14 +166,18 @@ def handler(bridge,token,port):
                 try:after=int(self.path.split('after=',1)[1])
                 except (ValueError,IndexError):return self.reply(400,dict(error='cursor required'))
                 return self.reply(200,bridge.read(after))
-            if path=='/api/state':return self.reply(503,dict(error='Cloud monitoring is available on the Vercel page; local USB data is below'))
+            if path=='/api/state':return self.reply(200,local_state(bridge,int(time.monotonic()*1000),time.time()))
             names={'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),'/operator.js':('operator.js','text/javascript'),'/style.css':('style.css','text/css')}
             if path=='/bridge-client.js':return self.reply(200,(ROOT/'tools/bridge-client.js').read_bytes(),'text/javascript')
             if path not in names:return self.reply(404,dict(error='not found'))
             name,mime=names[path];file=ROOT/'dist'/name
             if not file.exists():return self.reply(503,dict(error='Run npm run build:cloud first'))
             body=file.read_bytes()
-            if path=='/':body=body.replace(b'<script src="/operator.js"',b'<script src="/bridge-client.js" defer></script><script src="/operator.js"')
+            if path=='/':
+                body=body.replace(b'data-mode="cloud"',b'data-mode="local"').replace(b'Cloud monitor',b'Local console')
+                body=body.replace(b'Adafruit IO monitoring',b'Live ESP-NOW monitoring')
+                body=body.replace(b'Connecting to cloud',b'Connecting to rover').replace(b'Connecting to Adafruit IO',b'Waiting for local telemetry')
+                body=body.replace(b'<script src="/operator.js"',b'<script src="/bridge-client.js" defer></script><script src="/operator.js"')
             return self.reply(200,body,mime)
         def do_POST(self):
             if not self.authorized_origin() or not secrets.compare_digest(self.headers.get('X-Bridge-Token',''),token):return self.reply(403,dict(error='local bridge token/origin required'))
