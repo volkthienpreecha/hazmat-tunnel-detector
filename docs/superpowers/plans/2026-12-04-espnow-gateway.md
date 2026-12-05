@@ -10,7 +10,7 @@
 ## Global Constraints
 - Boards subsequently connected; defaultbench/flagsfalse, no physicalactuation orfakehardwareclaims.
 - Radio≤250bytes;USBprefixedNDJSON≤2048bytes; cryptographicpairingprivate.
-- Combinedpins17/16/10/18/STBY14, sensors5/6/9/11/12;preservelegacyconfig.
+- Combinedpins17/16/10/35/STBY14(TFTdisabledforservo35), sensors5/6/9/11/12;preservelegacyconfig.
 - Existing500mscommandlease,1slegacyheartbeat,2sWDTand100msreversalnotrelaxed;newpathstops≤500mslogically.
 - Pushnewcodexbranchonly; lateruserauthorizationcoversVercelproductiondeployment, withfirmwarebackupbeforechanges.
 

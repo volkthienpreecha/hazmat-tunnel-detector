@@ -7,7 +7,7 @@ from .diagnostics import HazardSensors
 from .radio import radio_options
 
 PINS=('gas_adc','temp_onewire','fan','trig','echo','motor_pwm','motor_a','motor_b','servo','motor_standby')
-EXPECTED=(5,6,9,11,12,17,16,10,18,14)
+EXPECTED=(5,6,9,11,12,17,16,10,35,14)
 
 
 def validate_rover(c):
@@ -15,7 +15,7 @@ def validate_rover(c):
     validate_pins(c,PINS);validate_display(c);radio_options(c)
     pins=c['pins']
     if set(pins)!=set(PINS) or any(pins[name]!=gpio for name,gpio in zip(PINS,EXPECTED)):
-        raise ValueError('verify combined rover GPIO5/6/9/11/12/17/16/10/18/14')
+        raise ValueError('verify combined rover GPIO5/6/9/11/12/17/16/10/35/14')
     if c.get('motor_driver')!='TB6612FNG' or c.get('motor_layout')!='single_channel_parallel' or c.get('motor_standby_mode')!='gpio':
         raise ValueError('combined rover requires GPIO-controlled TB6612 standby')
     validate_motors(c);validate_servo(c);timing_profile(c.get('demo_timing'));safety_limits(c.get('safety'))

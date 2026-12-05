@@ -14,7 +14,8 @@ in USB-powered bench mode with propulsion and servo outputs disabled.
 Use the [current architecture, wiring and deployment guide](docs/espnow-deployment.md)
 and [recorded bench results](docs/espnow-results.md). This architecture moves motor
 PWM/AIN1/AIN2 to rover GPIO17/16/10 and adds GPIO14 standby with a physical
-pull-down. **The older Motion GPIO5/9/10 wiring below is legacy.**
+pull-down. Steering uses GPIO35 (MOSI, with TFT disabled); the fan MOSFET signal
+uses D9/GPIO9. **The older Motion GPIO5/9/10 wiring below is legacy.**
 
 The hosted dashboard includes a local USB operator panel. In Chrome, select the
 external gateway with **Connect USB gateway**. Set forward and sampling times,

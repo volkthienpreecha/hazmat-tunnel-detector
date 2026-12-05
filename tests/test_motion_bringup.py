@@ -143,15 +143,26 @@ class SignalTests(unittest.TestCase):
     def test_combined_rover_signals_preserve_sensor_pins_and_hold_standby_low(self):
         from firmware.bringup.signal_test import SignalTest
         c=motion_config();c.update(role='rover',rover_mode='bench')
-        c['pins'].update(motor_pwm=17,motor_a=16,motor_b=10,motor_standby=14)
+        c['pins'].update(motor_pwm=17,motor_a=16,motor_b=10,motor_standby=14,servo=35)
         machine=FakeMachine();test=SignalTest(c,machine,Clock(),loads_disconnected=True)
         self.assertEqual(machine.events,[])
         test.motor_pwm(.25,20);test.direction(1,20);test.servo(1500,20)
-        self.assertEqual(set(machine.pins),{17,16,10,14,18})
-        self.assertTrue(machine.pwms[17].detached);self.assertTrue(machine.pwms[18].detached)
+        self.assertEqual(set(machine.pins),{17,16,10,14,35})
+        self.assertTrue(machine.pwms[17].detached);self.assertTrue(machine.pwms[35].detached)
         self.assertFalse(any(event==('pin',14,1) for event in machine.events))
         c['rover_mode']='production'
         with self.assertRaises(ValueError):SignalTest(c,FakeMachine(),Clock(),loads_disconnected=True)
+
+    def test_rover_servo35_signal_test_starts_inert_and_cleans_up_50hz_pwm(self):
+        from firmware.bringup.signal_test import SignalTest
+        c=motion_config();c.update(role='rover',rover_mode='bench')
+        c['pins'].update(motor_pwm=17,motor_a=16,motor_b=10,motor_standby=14,servo=35)
+        machine=FakeMachine();test=SignalTest(c,machine,Clock(),loads_disconnected=True)
+        self.assertEqual(machine.events,[])
+        test.servo(1500,20)
+        self.assertEqual(set(machine.pins),{35});self.assertEqual(machine.pwms[35].freq,50)
+        self.assertEqual(machine.pwms[35].duty,0);self.assertTrue(machine.pwms[35].detached)
+        self.assertFalse(c['hardware_confirmed']);self.assertFalse(c['bench_confirmed'])
 
     def test_signal_pin_mapping_is_fixed_and_cannot_change_after_validation(self):
         from firmware.bringup.signal_test import SignalTest

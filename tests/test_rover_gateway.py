@@ -14,7 +14,8 @@ def rover_config():
                 gas_adc_scale=2,gas_warmup_ms=0,gas_warning_raw=30000,gas_danger_raw=45000,fan_active_high=True,
                 motor_driver='TB6612FNG',motor_layout='single_channel_parallel',motor_standby_mode='gpio',motor_reversal_dead_ms=100,motor_pwm_limit=.2,
                 standby_pulldown_confirmed=False,range_guard_confirmed=False,allow_clear_path_retreat=False,demo_timing=PROFILE,
-                pins=dict(gas_adc=5,temp_onewire=6,fan=9,trig=11,echo=12,motor_pwm=17,motor_a=16,motor_b=10,servo=18,motor_standby=14),
+                display=dict(enabled=False),
+                pins=dict(gas_adc=5,temp_onewire=6,fan=9,trig=11,echo=12,motor_pwm=17,motor_a=16,motor_b=10,servo=35,motor_standby=14),
                 radio=dict(peer_mac='020000000002',pmk='11'*16,lmk='22'*16,auth_key=KEY.hex(),channel=6))
 
 class HardwareTests(unittest.TestCase):
@@ -23,10 +24,36 @@ class HardwareTests(unittest.TestCase):
         c=rover_config();machine=FakeMachine();h=RoverHardware(c,machine,Clock())
         h.apply(dict(armed=True,throttle=.2,steering=1),True);h.safe()
         self.assertEqual(machine.events,[]);self.assertFalse(h.read()['distance_valid'])
-        for pin,value in (('motor_pwm',5),('motor_standby',9),('servo',35)):
+        for pin,value in (('motor_pwm',5),('motor_standby',9),('servo',18)):
             bad=copy.deepcopy(c);bad['pins'][pin]=value;machine=FakeMachine()
             with self.subTest(pin=pin),self.assertRaises(ValueError):RoverHardware(bad,machine,Clock())
             self.assertEqual(machine.events,[])
+
+    def test_requested_servo35_and_fan9_are_valid_without_enabling_bench_outputs(self):
+        from firmware.shared.rover import RoverHardware
+        c=rover_config();c['pins']['servo']=35;c['display']=dict(enabled=False)
+        machine=FakeMachine();hardware=RoverHardware(c,machine,Clock())
+        hardware.apply(dict(armed=True,throttle=.2,steering=1),True)
+        self.assertEqual(machine.events,[]);self.assertEqual(c['pins']['fan'],9)
+        self.assertFalse(c['hardware_confirmed']);self.assertFalse(c['bench_confirmed'])
+
+    def test_mosi_reuse_is_rover_servo_only_with_tft_explicitly_disabled(self):
+        from firmware.shared.boards import validate_pins,PROFILES
+        for board in PROFILES:
+            c=dict(role='rover',board=board,pins=dict(servo=35),display=dict(enabled=False))
+            validate_pins(c,('servo',))
+            for display in ({},dict(enabled=True),dict(enabled=0),None):
+                bad=dict(c,display=display)
+                with self.subTest(board=board,display=display),self.assertRaises(ValueError):validate_pins(bad,('servo',))
+            for role in ('motion','hazard','gateway'):
+                with self.subTest(role=role),self.assertRaises(ValueError):validate_pins(dict(c,role=role),('servo',))
+            with self.assertRaises(ValueError):validate_pins(dict(c,pins=dict(fan=35)),('fan',))
+
+    def test_servo_adapter_rejects_tft_conflict_before_gpio(self):
+        from firmware.shared.actuators import ServoOutput
+        c=rover_config();c['pins']['servo']=35;c['display']=dict(enabled=True);machine=FakeMachine()
+        with self.assertRaises(ValueError):ServoOutput(c,machine)
+        self.assertEqual(machine.events,[])
 
     def test_production_requires_physical_gates_and_standby_low_first(self):
         from firmware.shared.rover import RoverHardware
@@ -36,9 +63,9 @@ class HardwareTests(unittest.TestCase):
         self.assertEqual(machine.events,[])
         c.update(standby_pulldown_confirmed=True,range_guard_confirmed=True)
         machine=FakeMachine();h=RoverHardware(c,machine,Clock())
-        self.assertEqual(machine.events[0],('pin',14,0));self.assertEqual(machine.pwms[17].duty,0);self.assertEqual(machine.pwms[18].duty,0)
+        self.assertEqual(machine.events[0],('pin',14,0));self.assertEqual(machine.pwms[17].duty,0);self.assertEqual(machine.pwms[35].duty,0)
         h.apply(dict(armed=False,throttle=0,steering=0),True)
-        self.assertEqual(machine.pwms[18].duty,0);self.assertEqual(machine.pins[14].level,0)
+        self.assertEqual(machine.pwms[35].duty,0);self.assertEqual(machine.pins[14].level,0)
 
 class Medium:
     def __init__(self,mac):self.mac=mac;self.queue=[];self.other=None;self.channel=6;self.connected=True

@@ -2,6 +2,7 @@
 
 These are proposed wiring profiles, not evidence of the assembled board variant.
 Internal display/SPI, USB, memory, LED, NeoPixel and button pins stay reserved.
+The combined rover may use GPIO35/MOSI for servo only with its TFT disabled.
 """
 COMMON = (5, 6, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18)
 PROFILES = {
@@ -33,6 +34,10 @@ def validate_pins(c, names):
             if gpio != board['i2c_power']: raise ValueError('incorrect onboard I2C power GPIO')
         elif name == 'led':
             if gpio != 13: raise ValueError('onboard red LED is GPIO13')
+        elif name == 'servo' and gpio == board['display']['mosi'] and c.get('role') == 'rover':
+            display = c.get('display')
+            if not isinstance(display, dict) or display.get('enabled') is not False:
+                raise ValueError('GPIO35 servo requires display.enabled false; MOSI is shared with TFT')
         elif gpio not in usable:
             raise ValueError('reserved/unavailable GPIO for ' + name)
         if gpio == board['sda'] and name != 'sda': raise ValueError('onboard I2C SDA is dedicated to the bus')

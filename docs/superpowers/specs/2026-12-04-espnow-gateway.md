@@ -1,6 +1,6 @@
 # External ESP-NOW operator gateway redesign
 
-User-approved architecture: former Hazard2101 is the combined MicroPython rover; former Motion101 is an external USB operator gateway. Retain DS18B20GPIO6,RCWLTRIG11/ECHO12,MQ2ADC5,fan9. Remap drivePWM17/AIN1=16/AIN2=10,servo18,STBY14with external pulldown. No motors/sensors on gateway. Preserve old applications/backups and five environmental cloud feeds. New branch codex/espnow-operator-gateway; user authorizes branch push; later request also authorizes finishing and deploying the Vercel dashboard. No main-branch merge requested.
+User-approved architecture: former Hazard2101 is the combined MicroPython rover; former Motion101 is an external USB operator gateway. Retain DS18B20GPIO6,RCWLTRIG11/ECHO12,MQ2ADC5,fan9. Remap drivePWM17/AIN1=16/AIN2=10,servo35(TFTdisabled),STBY14with external pulldown. No motors/sensors on gateway. Preserve old applications/backups and five environmental cloud feeds. New branch codex/espnow-operator-gateway; user authorizes branch push; later request also authorizes finishing and deploying the Vercel dashboard. No main-branch merge requested.
 
 Planning began without boards; the later connected-board results are recorded in docs/espnow-results.md. All public/new private confirmations stayfalse; default rover bench initializes no actuators. GPIOSTBY is an explicit new supported shared-channel mode; never connect14to oldhardwired3.3VSTBY. Parallel motors remain unapproved pending rated voltage and combined current/thermal validation.
 

@@ -14,6 +14,9 @@ class RemotePackagingTests(unittest.TestCase):
                 dest=package(role,pathlib.Path(temp)/role)
                 c=json.loads((dest/'config.example.json').read_text());self.assertEqual(c['role'],role)
                 self.assertFalse(c['hardware_confirmed']);self.assertFalse(c['bench_confirmed'])
+                if role=='rover':
+                    self.assertEqual(c['pins']['servo'],35);self.assertEqual(c['pins']['fan'],9)
+                    self.assertIs(c['display']['enabled'],False)
                 for name in ('wireless','radio','rover','operator','usb','remote_apps','demo'):
                     self.assertTrue((dest/'shared'/(name+'.py')).exists())
                 self.assertEqual((dest/'shared/telemetry.py').exists(),role=='gateway')

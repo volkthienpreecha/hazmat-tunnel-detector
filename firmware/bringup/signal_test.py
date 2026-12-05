@@ -12,7 +12,7 @@ class SignalTest:
         if self.c.get('role')=='rover' and self.c.get('rover_mode')!='bench':raise ValueError('bench rover required')
         validate_pins(self.c,('motor_pwm','motor_a','motor_b','servo'))
         expected=dict(motor_pwm=5,motor_a=9,motor_b=10,servo=18)
-        if self.c['role']=='rover':expected=dict(motor_pwm=17,motor_a=16,motor_b=10,servo=18,motor_standby=14)
+        if self.c['role']=='rover':expected=dict(motor_pwm=17,motor_a=16,motor_b=10,servo=35,motor_standby=14)
         if any(type(self.c['pins'].get(key)) is not int or self.c['pins'][key]!=gpio for key,gpio in expected.items()):
             raise ValueError('signal test requires the exact pin map for the selected role')
         self.c=dict(self.c);self.c['pins']=dict(self.c['pins'])

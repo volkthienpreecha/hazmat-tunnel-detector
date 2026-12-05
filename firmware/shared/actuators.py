@@ -170,7 +170,7 @@ class MotorBank:
 
 class ServoOutput:
     def __init__(self, c, machine):
-        validate_servo(c)
+        validate_pins(c, ('servo',)); validate_servo(c)
         self.low = c.get('servo_min_us', 1400); self.center = c.get('servo_center_us', 1500)
         self.high = c.get('servo_max_us', 1600); self.inverted = c.get('servo_inverted', False)
         self.pwm = machine.PWM(machine.Pin(c['pins']['servo']), freq=50, duty_u16=0)
