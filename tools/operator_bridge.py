@@ -1,0 +1,170 @@
+"""Local-only serial/Web-Streams fallback and optional independent cloud publisher."""
+import argparse
+import base64
+from collections import deque
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+import json
+from pathlib import Path
+import secrets
+import threading
+import sys
+import time
+import urllib.request
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from firmware.shared.usb import PREFIX,MAX_LINE,encode_usb,expand_usb,valid_payload
+from firmware.shared.telemetry import feeds,options
+
+ROOT=Path(__file__).resolve().parents[1]
+
+
+class Bridge:
+    def __init__(self,serial):
+        self.serial=serial;self.lock=threading.Lock();self.write_lock=threading.Lock()
+        self.rows=deque(maxlen=64);self.cursor=0;self.buffer=bytearray();self.discard=False
+        self.latest=None;self.latest_at=None;self.last_request=None;self.running=True
+
+    def ingest(self,data,now):
+        with self.lock:
+            self.cursor+=1;self.rows.append((self.cursor,bytes(data)))
+            for byte in data:
+                if byte==10:
+                    if not self.discard and self.buffer.startswith(PREFIX):
+                        try:value=expand_usb(json.loads(self.buffer[len(PREFIX):]))
+                        except (ValueError,TypeError,KeyError,IndexError,UnicodeError):value=None
+                        if isinstance(value,dict) and value.get('v')==1 and value.get('type')=='state':
+                            self.latest=value;self.latest_at=now
+                    self.buffer=bytearray();self.discard=False
+                elif not self.discard:
+                    self.buffer.append(byte)
+                    if len(self.buffer)>=MAX_LINE:self.buffer=bytearray();self.discard=True
+
+    def read(self,after):
+        with self.lock:
+            if self.rows and after<self.rows[0][0]-1:return dict(cursor=self.cursor,lost=True,data='')
+            data=b''.join(value for cursor,value in self.rows if cursor>after)
+            return dict(cursor=self.cursor,lost=False,data=base64.b64encode(data).decode())
+
+    def write(self,data):
+        if not isinstance(data,bytes) or len(data)>MAX_LINE or not data.startswith(PREFIX) or not data.endswith(b'\n') or b'\n' in data[:-1]:raise ValueError('one protocol line required')
+        if any(byte<32 or byte>126 for byte in data[:-1]):raise ValueError('REPL control bytes forbidden')
+        try:value=json.loads(data[len(PREFIX):])
+        except (ValueError,UnicodeError):raise ValueError('invalid protocol JSON')
+        if not isinstance(value,dict) or set(value)!=set(('v','session','seq','gateway_session','action','payload')) or value['v']!=1 or not valid_payload(value['action'],value['payload']):raise ValueError('invalid application request')
+        if value['action'] not in ('hello','heartbeat','arm','drive','inspect','stop','disarm','reset','fan'):raise ValueError('unknown request')
+        def identity(value):return isinstance(value,str) and len(value)==16 and all(c in '0123456789abcdef' for c in value)
+        if type(value['v']) is not int or not identity(value['session']) or not identity(value['gateway_session']) or type(value['seq']) is not int or not 0<=value['seq']<2147483647:raise ValueError('invalid request identity/sequence')
+        if value['action']=='hello' and not identity(value['payload'].get('challenge')):raise ValueError('invalid gateway challenge')
+        data=encode_usb(value)
+        with self.write_lock:
+            if self.serial.write(data)!=len(data):raise OSError('partial serial write; control lease will expire')
+            self.last_request=value
+
+    def disconnect(self):
+        request=self.last_request
+        if request is not None:
+            stop=dict(request,seq=request['seq']+1,action='disarm',payload={})
+            try:self.write(encode_usb(stop))
+            except (ValueError,OSError):pass
+
+    def pump(self):
+        while self.running:
+            try:data=self.serial.read(4096)
+            except Exception:self.running=False;break
+            if data:self.ingest(data,int(time.monotonic()*1000))
+
+
+def cloud_values(bridge,now):
+    with bridge.lock:
+        value=bridge.latest;at=bridge.latest_at
+        if value is None or at is None or not 0<=now-at<500 or value.get('radio_connected') is not True:return None
+        peer=value.get('peer_age_ms')
+        if type(peer) is not int or peer<0 or peer+now-at>=500:return None
+        raw=value.get('rover')
+        if not isinstance(raw,dict):return None
+        state=dict(raw);state['sensors']=dict(raw.get('sensors',{}))
+        age=state['sensors'].get('distance_age_ms')
+        if type(age) is int:state['sensors']['distance_age_ms']=age+now-at
+        return feeds(state)
+
+
+def cloud_loop(bridge,config):
+    while bridge.running:
+        started=time.monotonic();values=cloud_values(bridge,int(started*1000))
+        if values is not None:
+            body=json.dumps({'feeds':[dict(key=k,value=str(v)) for k,v in values.items()]}).encode()
+            request=urllib.request.Request('https://io.adafruit.com/api/v2/'+config['username']+'/groups/default/data',data=body,
+                                           headers={'X-AIO-Key':config['key'],'Content-Type':'application/json'},method='POST')
+            try:
+                with urllib.request.urlopen(request,timeout=5) as response:
+                    if not 200<=response.status<300:raise OSError('cloud publish rejected')
+            except Exception:print('Cloud publish unavailable; local control remains independent',flush=True)
+        while bridge.running and time.monotonic()-started<15:time.sleep(.1)
+
+
+def handler(bridge,token,port):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args):pass
+        def authorized_origin(self):
+            origin='http://127.0.0.1:'+str(port)
+            return self.headers.get('Host')=='127.0.0.1:'+str(port) and self.headers.get('Origin') in (None,origin)
+        def reply(self,status,data,kind='application/json'):
+            body=json.dumps(data).encode() if kind=='application/json' else data
+            self.send_response(status);self.send_header('Content-Type',kind);self.send_header('Content-Length',str(len(body)))
+            self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff')
+            self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'")
+            self.end_headers();self.wfile.write(body)
+        def do_GET(self):
+            if not self.authorized_origin():return self.reply(403,dict(error='origin rejected'))
+            path=self.path.split('?',1)[0]
+            if path=='/bridge/session':return self.reply(200,dict(token=token,cursor=bridge.cursor))
+            if path=='/bridge/read':
+                if not secrets.compare_digest(self.headers.get('X-Bridge-Token',''),token):return self.reply(403,dict(error='local bridge token required'))
+                try:after=int(self.path.split('after=',1)[1])
+                except (ValueError,IndexError):return self.reply(400,dict(error='cursor required'))
+                return self.reply(200,bridge.read(after))
+            if path=='/api/state':return self.reply(503,dict(error='Cloud monitoring is available on the Vercel page; local USB data is below'))
+            names={'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),'/operator.js':('operator.js','text/javascript'),'/style.css':('style.css','text/css')}
+            if path=='/bridge-client.js':return self.reply(200,(ROOT/'tools/bridge-client.js').read_bytes(),'text/javascript')
+            if path not in names:return self.reply(404,dict(error='not found'))
+            name,mime=names[path];file=ROOT/'dist'/name
+            if not file.exists():return self.reply(503,dict(error='Run npm run build:cloud first'))
+            body=file.read_bytes()
+            if path=='/':body=body.replace(b'<script src="/operator.js"',b'<script src="/bridge-client.js" defer></script><script src="/operator.js"')
+            return self.reply(200,body,mime)
+        def do_POST(self):
+            if not self.authorized_origin() or not secrets.compare_digest(self.headers.get('X-Bridge-Token',''),token):return self.reply(403,dict(error='local bridge token/origin required'))
+            if self.headers.get('Content-Type')!='application/json':return self.reply(400,dict(error='JSON required'))
+            try:
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<4096:raise ValueError()
+                value=json.loads(self.rfile.read(size))
+                if self.path=='/bridge/write':bridge.write(base64.b64decode(value['data'],validate=True))
+                elif self.path=='/bridge/disconnect':bridge.disconnect()
+                else:return self.reply(404,dict(error='not found'))
+            except (ValueError,KeyError,TypeError,OSError):return self.reply(400,dict(error='application serial request rejected'))
+            self.reply(200,dict(ok=True))
+    return Handler
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('serial_port');parser.add_argument('--port',type=int,default=8765)
+    parser.add_argument('--cloud-config',type=Path,help='Optional private cloud JSON; disable gateway cloud publisher before using')
+    args=parser.parse_args()
+    if not 1024<=args.port<=65535:parser.error('choose localhost port1024..65535')
+    try:import serial
+    except ImportError:parser.error('pyserial required; use the existing hardware-tools virtual environment')
+    port=serial.Serial(args.serial_port,115200,timeout=.05,write_timeout=.2,exclusive=True);port.dtr=False;port.rts=False
+    bridge=Bridge(port);token=secrets.token_urlsafe(24)
+    server=ThreadingHTTPServer(('127.0.0.1',args.port),handler(bridge,token,args.port))
+    threading.Thread(target=bridge.pump,daemon=True).start()
+    if args.cloud_config:
+        value=json.loads(args.cloud_config.read_text());c=options(dict(role='gateway',cloud=value.get('cloud',value)))
+        if c is None:parser.error('enabled private cloud credentials required')
+        threading.Thread(target=cloud_loop,args=(bridge,c),daemon=True).start()
+    print('Local operator bridge: http://127.0.0.1:'+str(args.port)+' (no ESP32 actuation is enabled by this bridge)',flush=True)
+    try:server.serve_forever()
+    except KeyboardInterrupt:pass
+    finally:bridge.disconnect();bridge.running=False;server.server_close();port.close()
+
+if __name__=='__main__':main()

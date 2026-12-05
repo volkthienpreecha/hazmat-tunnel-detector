@@ -6,7 +6,7 @@ import shutil
 
 TESTS = ('signal_test','blink','motor_test','servo_test','fan_test','sensor_test','uart_test','wifi_test','temperature_test','ultrasonic_test','gas_test')
 SHARED = ('__init__','protocol','demo','control','boards','actuators','sensors','temperature','diagnostics','hardware',
-          'runtime','bench','http','display','wifi','apps')
+          'runtime','bench','wireless','radio','usb','rover','operator','remote_apps','http','display','wifi','apps')
 BOARDS = ('adafruit_feather_esp32s3_tft','adafruit_feather_esp32s3_reverse_tft')
 
 
@@ -14,8 +14,11 @@ def public_example(path):
     config = json.loads(path.read_text())
     if config.get('hardware_confirmed') is not False or config.get('bench_confirmed') is not False:
         raise ValueError('shipped examples must remain hardware/bench unconfirmed')
-    for key in ('diagnostic_confirmed','range_guard_confirmed'):
+    for key in ('diagnostic_confirmed','range_guard_confirmed','standby_pulldown_confirmed'):
         if key in config and config[key] is not False:raise ValueError('public confirmation must remain false: '+key)
+    if 'radio' in config:
+        for key in ('peer_mac','pmk','lmk','auth_key'):
+            if config['radio'].get(key)!='CHANGE-ME':raise ValueError('private radio pairing in public template')
     for key in ('ap_password','operator_token'):
         if config.get(key) != 'CHANGE-ME':
             raise ValueError('public example contains non-placeholder credentials: ' + path.name)
@@ -28,7 +31,7 @@ def public_example(path):
 
 
 def package(role, output, test=None):
-    if role not in ('motion','hazard','bringup'): raise ValueError('invalid package role')
+    if role not in ('motion','hazard','rover','gateway','bringup'): raise ValueError('invalid package role')
     if role == 'bringup' and test not in TESTS: raise ValueError('choose one standalone --test')
     if role != 'bringup' and test is not None: raise ValueError('--test is only for bringup')
     root = pathlib.Path(__file__).resolve().parents[1]; dest = pathlib.Path(output).resolve()
@@ -39,12 +42,16 @@ def package(role, output, test=None):
         for board_role in ('motion','hazard'):
             name = board+'.'+board_role+'.json'
             examples[name] = public_example(root/'firmware/configs'/name)
+    for board_role in ('rover','gateway'):
+        name='adafruit_feather_esp32s3_tft.'+board_role+'.json'
+        examples[name]=public_example(root/'firmware/configs'/name)
+    if role in ('rover','gateway'):config=dict(examples['adafruit_feather_esp32s3_tft.'+role+'.json'])
     dest.mkdir(parents=True)
     (dest/'shared').mkdir()
     for name in SHARED:
         shutil.copy(root/'firmware/shared'/(name+'.py'), dest/'shared'/(name+'.py'))
     shutil.copy(root/'firmware/boot.py', dest/'boot.py')
-    config['role'] = 'hazard' if role == 'hazard' or test in ('fan_test','wifi_test','temperature_test','ultrasonic_test','gas_test') else 'motion'
+    config['role'] = role if role in ('rover','gateway') else 'hazard' if role == 'hazard' or test in ('fan_test','wifi_test','temperature_test','ultrasonic_test','gas_test') else 'motion'
     (dest/'config.example.json').write_text(json.dumps(config, indent=2)+'\n')
     (dest/'configs').mkdir()
     for name, example in examples.items():
@@ -57,9 +64,10 @@ def package(role, output, test=None):
                                   'print("Ready for explicit bringup.'+test+' commands; no actuators started")\n')
     else:
         shutil.copy(root/'firmware'/role/'main.py', dest/'main.py')
-    if role == 'hazard':
+    if role in ('hazard','gateway'):
         shutil.copy(root/'firmware/shared/telemetry.py', dest/'shared/telemetry.py')
         shutil.copy(root/'firmware/hazard/aio-root.der', dest/'aio-root.der')
+    if role == 'hazard':
         (dest/'dashboard').mkdir()
         for name in ('index.html','style.css','app.js'):
             shutil.copy(root/'dashboard'/name, dest/'dashboard'/name)
@@ -69,7 +77,7 @@ def package(role, output, test=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('role', choices=['motion','hazard','bringup'])
+    parser.add_argument('role', choices=['motion','hazard','rover','gateway','bringup'])
     parser.add_argument('output'); parser.add_argument('--test', choices=TESTS)
     args = parser.parse_args()
     try: dest = package(args.role, args.output, args.test)

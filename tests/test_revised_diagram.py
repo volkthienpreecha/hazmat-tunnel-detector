@@ -166,7 +166,7 @@ class RevisedDiagramTests(unittest.TestCase):
                 self.assertIs(c['timed_demo_confirmed'],False)
                 c['timed_demo_confirmed']=True
                 c['hardware_confirmed'] = True; validate_config(c)
-            else:
+            elif c['role']=='hazard':
                 self.assertEqual(c['temperature_model'], 'DS18B20')
                 self.assertEqual(c['gas_model'], 'MQ-2')
                 self.assertEqual(c['pins']['temp_onewire'], 6)
@@ -174,6 +174,14 @@ class RevisedDiagramTests(unittest.TestCase):
                     self.assertIsNone(c[key])
                 c['hardware_confirmed'] = True
                 with self.assertRaises(ValueError): Hardware(c, FakeMachine(), Clock())
+            else:
+                self.assertIn(c['role'],('rover','gateway'))
+                self.assertFalse(c['bench_confirmed'])
+                self.assertEqual(c['radio']['auth_key'],'CHANGE-ME')
+                if c['role']=='gateway':self.assertEqual(c['pins'],{})
+                else:
+                    self.assertEqual(c['motor_standby_mode'],'gpio');self.assertEqual(c['pins']['motor_standby'],14)
+                    self.assertFalse(c['standby_pulldown_confirmed']);self.assertFalse(c['range_guard_confirmed'])
 
 
 if __name__ == '__main__': unittest.main()

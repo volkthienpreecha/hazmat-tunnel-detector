@@ -1,13 +1,33 @@
 # Hazmat Tunnel Detector
 
-MECH100 dual-ESP32 inspection rover with an offline field dashboard, MicroPython
-controller applications and a two-node UART simulator.
+MECH100 inspection rover with an onboard sensor/controller ESP32 and an external
+USB ESP-NOW gateway. The earlier dual-board UART applications and simulator are
+retained for reference.
+
+## Current ESP-NOW build
+
+The former Hazard board is the rover; the former Motion board is the external
+USB gateway. Encrypted, authenticated ESP-NOW carries telemetry and acknowledged
+commands. The gateway has no motor or sensor GPIOs. Both installed boards remain
+in USB-powered bench mode with propulsion and servo outputs disabled.
+
+Use the [current architecture, wiring and deployment guide](docs/espnow-deployment.md)
+and [recorded bench results](docs/espnow-results.md). This architecture moves motor
+PWM/AIN1/AIN2 to rover GPIO17/16/10 and adds GPIO14 standby with a physical
+pull-down. **The older Motion GPIO5/9/10 wiring below is legacy.**
+
+The hosted dashboard includes a local USB operator panel. In Chrome, select the
+external gateway with **Connect USB gateway**. Set forward and sampling times,
+then explicitly arm and start an inspection after hardware acceptance. Defaults
+are 8 seconds forward and 5 seconds stopped; optional return uses actual entry
+time and requires a separately confirmed clear rear path. Bench mode deliberately
+prevents arming or starting a moving demo.
 
 ## Hosted monitoring
 
 The Vercel dashboard displays the latest gas, temperature, hazard and fan samples from Adafruit IO. It polls every ten seconds and shows each feed’s sample time. A reading expires after 30 seconds. Empty feeds show dashes until the Hazard board publishes.
 
-Set the server environment variables `ADAFRUIT_IO_USERNAME` and `ADAFRUIT_IO_KEY` in the Vercel project before deploying from the repository root. Mark the key sensitive. The checked-in Vercel configuration runs `npm run build:cloud`, serves the static assets in `dist/`, and routes `GET /api/state` to the server-side feed reader. Run `npm run test:cloud` after installing dependencies and Playwright Chromium to check the API and both browser layouts. The hosted view is read-only. Operator controls remain on the rover’s local console.
+Set the server environment variables `ADAFRUIT_IO_USERNAME` and `ADAFRUIT_IO_KEY` in the Vercel project before deploying from the repository root. Mark the key sensitive. The checked-in Vercel configuration runs `npm run build:cloud`, serves the static assets in `dist/`, and routes `GET /api/state` to the server-side feed reader. Run `npm run test:cloud` after installing dependencies and Playwright Chromium to check the API and both browser layouts. Environmental monitoring uses Adafruit IO. Operator commands use local USB and ESP-NOW; they do not travel through Adafruit IO or the Vercel server.
 
 ## Try it without hardware
 
@@ -47,7 +67,7 @@ stop and lost board telemetry stop/disarm the trip. Obstacle, tilt and power
 protections are available only in legacy sensor-guarded mode with its sensors. Repeated Start
 inspection commands cannot extend an active trip.
 
-## Architecture
+## Legacy UART architecture
 
 | ESP32 #1 | ESP32 #2 |
 | --- | --- |
@@ -60,7 +80,7 @@ peer timeout is 1000 ms. Hazard and sensor faults inhibit motion. The dashboard
 shows board-reported state and measurement age. Automatic inspection continues
 without a held manual command, but still stops on peer/sensor faults.
 
-## Hardware and firmware
+## Legacy UART hardware and firmware
 
 Start with [hardware design and wiring](docs/hardware.md), then the
 [independent bring-up guide](docs/bringup.md) and [bench checklist](docs/bench-test.md).

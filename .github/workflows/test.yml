@@ -22,6 +22,9 @@ jobs:
           npm run test:browser
       - run: python tools/package_firmware.py motion /tmp/hazmat-motion
       - run: python tools/package_firmware.py hazard /tmp/hazmat-hazard
+      - run: python tools/package_firmware.py rover /tmp/hazmat-rover
+      - run: python tools/package_firmware.py gateway /tmp/hazmat-gateway
+      - run: python tools/package_firmware.py bringup /tmp/hazmat-signals --test signal_test
       - uses: actions/upload-artifact@v4
         if: always()
         with:

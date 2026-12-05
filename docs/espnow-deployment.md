@@ -1,0 +1,175 @@
+# ESP-NOW rover and external USB gateway
+
+This is the current architecture. The older `motion` and `hazard` packages,
+UART documentation and standalone GPIO5/9/10 Motion tests remain available for
+the earlier wiring; do not run those motor tests on the combined rover.
+
+```mermaid
+flowchart LR
+  S[DS18B20 and RCWL-1601] --> R[Combined rover: former Hazard]
+  R <-->|Encrypted ESP-NOW, authenticated packets| G[External USB gateway: former Motion]
+  G <-->|Local USB commands and telemetry| B[Dashboard in Chrome]
+  G -->|Existing Wi-Fi association, environmental feeds| A[Adafruit IO]
+  A --> V[Vercel cloud monitoring]
+  R --> M[TB6612 and steering: disabled until verified]
+```
+
+The rover owns safety decisions and all sensor/actuator wiring. The gateway owns
+USB and optional cloud publishing. Cloud availability never authorizes movement.
+The dashboard shows cloud and local USB freshness independently.
+
+## Current wiring
+
+| Rover signal | GPIO | Connection |
+| --- | ---: | --- |
+| MQ-2 ADC | 5 | Protected, measured divider; sensor currently unavailable |
+| DS18B20 DQ | 6 | Existing 3.3V supply/pull-up |
+| Fan control | 9 | MOSFET input; fan currently unavailable |
+| RCWL-1601 TRIG / ECHO | 11 / 12 | Existing verified sensor wiring |
+| Motor PWMA | 17 | TB6612FNG channel A PWM, 1 kHz |
+| Motor AIN1 / AIN2 | 16 / 10 | Direction outputs |
+| Steering signal | 18 | 50 Hz servo PWM |
+| Motor STBY | 14 | TB6612 STBY, external pull-down to GND |
+
+No motor, sensor or servo connects to the external gateway. ESP-NOW needs no
+inter-board UART wiring. Do not attach GPIO14 to the old STBY-to-3.3V connection.
+Load power remains disconnected during communication tests. USB power does not
+establish that the future motor/servo/fan power system is safe.
+
+## Identify, back up and package
+
+Identify boards by USB serial and queried `machine.unique_id()`, then query the
+actual Wi-Fi station MAC. Port suffixes can change. On the tested pair, rover ID
+is `d0cf130981ac`; gateway ID is `d0cf130ae464`. Do not use `101` as a role.
+Only one program may own a serial port: close Thonny, mpremote or the local bridge
+before connecting Chrome.
+
+Before uploading, save every existing filesystem file including private config,
+certificates, `boot.py`, `main.py` and `shared/`, and compare remote SHA-256 hashes.
+Keep these backups private. A filesystem backup is not a raw flash/interpreter
+image. The session's verified backups are recorded in the results document.
+
+```sh
+python3 tools/pair_boards.py ROVER_STA_MAC GATEWAY_STA_MAC artifacts/private-pair \
+  --sensor-config PATH_TO_PRIVATE_HAZARD_CONFIG \
+  --cloud-config PATH_TO_PRIVATE_CLOUD_CONFIG
+python3 tools/package_firmware.py rover artifacts/rover-package
+python3 tools/package_firmware.py gateway artifacts/gateway-package
+cp artifacts/private-pair/rover.config.local.json artifacts/rover-package/config.local.json
+cp artifacts/private-pair/gateway.config.local.json artifacts/gateway-package/config.local.json
+```
+
+The pairing tool creates matching random encryption/authentication keys with
+private file permissions and leaves hardware flags false. Never commit those
+files. Do not infer MACs from USB identifiers. Set `cloud.enabled: false` on the
+gateway for the initial fixed-channel bench test. Upload the matching package
+contents to the correct filesystem; verify every file, then write `main.py` last.
+Keep the existing MicroPython versions unless a separate interpreter update is
+needed. Feed the existing watchdog between bounded upload/import operations.
+
+Both radios start on the configured channel, default 6. Wi-Fi uses that same
+radio; association changes its channel. The gateway associates only while idle,
+with automatic reconnect disabled. The disarmed rover searches channels 1–11
+after link loss. A channel/session change disarms; reconnect never resumes motion.
+
+## Bench and operator use
+
+`rover_mode: "bench"`, `hardware_confirmed: false` and
+`bench_confirmed: false` create no motor, servo or fan outputs. Existing confirmed
+temperature/range diagnostics may run. Missing gas/fan data stay unavailable.
+Arming and reset requests are rejected in bench mode; emergency stop and disarm
+remain available for communication checks.
+
+Open the Vercel dashboard in Chrome and click **Connect USB gateway**. Choose
+the external gateway. The panel reports USB handshake, radio age, channel,
+rover state and acknowledgments. A queued USB reply is distinct from an accepted
+rover reply. Controls require fresh local measurements, safe hazard/range state,
+non-bench hardware, explicit arm and a rover acknowledgment.
+
+Set forward and stopped sampling durations before starting. Defaults are
+8 seconds forward and 5 seconds stopped; current limits are 10 seconds forward
+and 30 seconds sampling. Optional reverse requires the private
+`allow_clear_path_retreat` permission and a physically clear rear path. Return
+time equals actual elapsed forward time, not measured position. Gas/temperature,
+range, radio or operator faults can stop/disarm early. Starting again cannot
+extend an active run. Keep the page focused and USB connected throughout.
+
+WASD/arrows renew held manual commands at 100 ms; release commands zero throttle.
+Space/Escape or the emergency-stop button latches stop. Focus loss, hidden page,
+USB loss, stale commands and radio loss remove authority. Reset does not arm.
+The USB lease is 200 ms; rover permits expire at 250 ms and manual command
+deadline is anchored to a receiver-issued permit at 450 ms. Watchdogs remain
+2 seconds, and motor reversal retains its 100 ms dead time.
+
+If Web Serial is unavailable, use the localhost bridge with `pyserial` installed:
+
+```sh
+npm run build:cloud
+python3 tools/operator_bridge.py IDENTIFIED_GATEWAY_PORT
+```
+
+Open the printed localhost URL. The bridge serves the same operator panel and
+owns the serial port; the injected transport is selected before native Web Serial.
+Optional `--cloud-config PRIVATE_CONFIG` publishes existing environmental feeds
+every 15 seconds through the laptop. Disable the gateway cloud publisher first
+to avoid duplicate publishers. Local cloud cards deliberately report unavailable;
+the Vercel page remains the cloud monitor. Never send control commands via feeds.
+
+## Electrical acceptance before a moving demo
+
+1. Verify exact TT motor rated voltage and combined startup/stall current against
+   TB6612 channel, board, wiring and thermal limits. Parallel channel A is a
+   proposed layout, not approved. If separate channels are needed, implement and
+   verify the corresponding wiring/configuration; the combined role currently
+   validates the shared-channel layout. PWM duty limitation does not make an
+   excessive supply voltage safe.
+2. Install the regulated supply, suitable fuse, distribution, common ground and
+   decoupling. Verify supply voltage under motor/servo/fan/heater load and power
+   isolation before simultaneous external power and USB. Do not use breadboard
+   current paths or the ESP32 regulator for motor/servo power.
+3. With loads disconnected, measure GPIO17 PWM, GPIO16/10 direction and GPIO18
+   50 Hz pulses; verify STBY14 stays low on boot, reset, disarm and failure. Use
+   the standalone signal test with a copy of the **rover** bench config as shown
+   below. Legacy Motion configs select the old GPIO5/9/10 map.
+4. Verify wheels raised first, reversal dead time, actual stop, servo bounds with
+   linkage detached, then guarded clearance tests. Verify MQ-2 divider,
+   conditioning/calibration and fan switching/airflow. Production currently
+   requires these actual gas/fan and range/standby confirmations; do not set flags
+   merely to bypass missing components.
+5. Only after documented measurements, create the private production config and
+   explicitly set applicable confirmations. Begin with a short supervised run,
+   accessible physical power cutoff and reverse disabled. Test USB/radio loss
+   and emergency stop before the timed demonstration.
+
+Standalone logic measurements (prepared, not physically measured in this session):
+
+```sh
+python3 tools/package_firmware.py bringup artifacts/rover-signals --test signal_test
+# Copy the private bench ROVER config to rover-signals/config.local.json.
+# Upload only after backing up; the package main starts no outputs.
+```
+
+Disconnect the driver and servo signal leads as well as all load power. At REPL:
+
+```python
+from bringup.signal_test import SignalTest
+test = SignalTest(loads_disconnected=True)  # explicit physical fact, per invocation
+test.motor_pwm(.25, 1000)  # GPIO17: 1kHz,25%; directions low; STBY14 low
+test.direction(1, 1000)   # GPIO16 high,10 low; PWM17 low; STBY14 low
+test.direction(-1, 1000)  # GPIO16 low,10 high; PWM17 low; STBY14 low
+test.servo(1500, 1000)    # GPIO18:50Hz,1.5ms pulse
+test.stop()
+```
+
+Each call finishes by clearing/deinitializing its outputs, including interruption.
+The constructor touches no GPIO. It neither changes hardware confirmation flags
+nor enables the driver. Use an oscilloscope for frequency/pulse-width verification;
+a multimeter can check direction levels and approximate PWM average voltage.
+
+## Recovery
+
+Disconnect load power. Close serial owners, identify the board again, interrupt
+its app with Ctrl-C, and restore that board's verified backup contents with
+`main.py` last. Restore the matching private config and certificate. Soft reboot
+and verify actual sensors/cloud before any further change. Do not overwrite one
+board with the other board's config or publish pairing keys, Wi-Fi or AIO secrets.

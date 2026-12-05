@@ -1,4 +1,10 @@
-# Hardware and wiring for the supplied diagram
+# Legacy UART hardware and wiring for the supplied diagram
+
+**Current ESP-NOW build:** use [the combined rover wiring table](espnow-deployment.md).
+This historical diagram splits motion and sensors across two onboard boards.
+The new gateway has no GPIO loads; motor signals move to rover GPIO17/16/10
+and STBY uses GPIO14 with a physical pull-down. Never connect GPIO14 to the old
+hardwired 3.3V STBY net. The live rover also has RCWL-1601 on GPIO11/12.
 
 The current firmware follows the user's confirmed inventory: two ESP32-S3 TFT Feathers, TB6612FNG, two parallel rear TT motors on channel A, steering servo, MQ-2, externally powered DS18B20, IRLZ44N and a 5V fan. The user confirmed there is **no ultrasonic sensor, IMU or INA219**. Earlier dual-channel and extra-sensor designs are historical; legacy `sensor_guarded` firmware configurations remain supported.
 

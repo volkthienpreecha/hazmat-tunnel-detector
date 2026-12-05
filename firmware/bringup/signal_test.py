@@ -7,12 +7,14 @@ class SignalTest:
         self.c,self.machine,self.clock=environment(c,machine,clock)
         if loads_disconnected is not True:
             raise ValueError('physically disconnect motor driver and servo signal leads first')
-        if self.c.get('role')!='motion' or self.c.get('hardware_confirmed') is not False or self.c.get('bench_confirmed') is not False:
-            raise ValueError('signal-only tests require unconfirmed Motion configuration')
+        if self.c.get('role') not in ('motion','rover') or self.c.get('hardware_confirmed') is not False or self.c.get('bench_confirmed') is not False:
+            raise ValueError('signal-only tests require unconfirmed Motion or bench rover configuration')
+        if self.c.get('role')=='rover' and self.c.get('rover_mode')!='bench':raise ValueError('bench rover required')
         validate_pins(self.c,('motor_pwm','motor_a','motor_b','servo'))
         expected=dict(motor_pwm=5,motor_a=9,motor_b=10,servo=18)
+        if self.c['role']=='rover':expected=dict(motor_pwm=17,motor_a=16,motor_b=10,servo=18,motor_standby=14)
         if any(type(self.c['pins'].get(key)) is not int or self.c['pins'][key]!=gpio for key,gpio in expected.items()):
-            raise ValueError('signal test requires PWM5/AIN1=9/AIN2=10/servo18')
+            raise ValueError('signal test requires the exact pin map for the selected role')
         self.c=dict(self.c);self.c['pins']=dict(self.c['pins'])
         self.pwms=[];self.gpios=[];self.failed=False
 
@@ -41,6 +43,7 @@ class SignalTest:
         duration(ms)
         if self.failed:raise OSError('signal fault latched')
         try:
+            if self.c['role']=='rover':self._pin('motor_standby')
             pin=self._pin('motor_pwm');a=self._pin('motor_a');b=self._pin('motor_b')
             if sign:a.value(sign>0);b.value(sign<0)
             else:

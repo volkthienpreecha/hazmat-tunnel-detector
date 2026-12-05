@@ -7,3 +7,37 @@
   [data-mode="cloud"] .readings {grid-template-columns:repeat(2,minmax(0,1fr));row-gap:24px}
   [data-mode="cloud"] .readings>div:nth-child(odd) {padding-left:0;border-left:0}
 }
+
+#environment, #operator {scroll-margin-top:96px}
+#operator {margin-top:28px;max-width:1056px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+#operator h3, #operator h4 {margin:0;font-weight:550}
+#operator h3 {font-size:17px}
+#operator h4 {font-size:14px}
+.usb-heading, .usb-fan {display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:16px 20px}
+#usb-status, .usb-note {color:var(--secondary);font-size:12px;margin:4px 0 0}
+#usb-status[data-state="live"], #usb-radio[data-state="live"] {color:var(--cyan)}
+#usb-status[data-state="warning"], #usb-hazard[data-state="warning"] {color:var(--amber)}
+#usb-hazard[data-state="danger"], #usb-motion[data-state="danger"] {color:var(--red)}
+.usb-connect {color:var(--cyan)}
+.usb-snapshot {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:0;padding:12px 20px;background:var(--bg);border-block:1px solid var(--line);gap:12px}
+.usb-snapshot dt {font-size:11px}
+.usb-snapshot dd {white-space:normal;margin-top:3px;color:var(--text);font-size:12px}
+.usb-event {padding:0 20px;margin:12px 0;font-size:12px;color:var(--secondary);min-height:1.5em;overflow-wrap:anywhere}
+.usb-controls {display:grid;grid-template-columns:1fr 1fr;border-block:1px solid var(--line)}
+.usb-control {min-width:0;padding:16px 20px}
+.usb-control + .usb-control {border-left:1px solid var(--line)}
+.usb-control .section-heading {align-items:baseline}
+.usb-control .drive-pad {margin:16px auto 8px}
+.usb-buttons {display:flex;flex-wrap:wrap;gap:8px}
+.usb-control .usb-buttons {margin-top:10px}
+.usb-buttons button {font-size:12px}
+#usb-inspect {margin-top:12px}
+#usb-demo-info {min-height:2.5em;font-variant-numeric:tabular-nums}
+#usb-stop[data-latched] {border-color:var(--red);background:oklch(38% .11 25)}
+@media(max-width:680px) {
+  .usb-heading, .usb-control, .usb-fan {padding:14px 16px}
+  .usb-snapshot {grid-template-columns:repeat(2,minmax(0,1fr));padding-inline:16px}
+  .usb-event {padding-inline:16px}
+  .usb-controls {grid-template-columns:1fr}
+  .usb-control + .usb-control {border-left:0;border-top:1px solid var(--line)}
+}

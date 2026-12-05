@@ -20,7 +20,7 @@ function render() {
   });
   const all = state => states.every(s=>s===state);
   const link = document.querySelector('#link-label');
-  link.textContent = unavailable ? 'Disconnected' : snapshot ? 'Adafruit IO connected' : 'Connecting';
+  link.textContent = unavailable ? 'Cloud disconnected' : snapshot ? 'Adafruit IO connected' : 'Connecting to cloud';
   document.querySelector('#link-dot').classList.toggle('live', !!snapshot && !unavailable);
   const notice = document.querySelector('#notice');
   let message;

@@ -24,7 +24,7 @@ def check_running(box):
 
 def options(config):
     c = config.get('cloud')
-    if config.get('role') != 'hazard' or not isinstance(c, dict) or c.get('enabled') is not True:
+    if config.get('role') not in ('hazard','gateway') or not isinstance(c, dict) or c.get('enabled') is not True:
         return None
     for name in ('wifi_ssid', 'wifi_password', 'username', 'key'):
         value = c.get(name)
@@ -37,7 +37,7 @@ def options(config):
 
 
 def feeds(state):
-    result = {'hazard-status': state['hazard'], 'fan-status': 'NOT_INSTALLED' if state.get('fan_installed') is False else 'OUTPUT_DISABLED' if state.get('diagnostic') is True else 'ON' if state['fan'] else 'OFF'}
+    result = {'hazard-status': state['hazard'], 'fan-status': 'NOT_INSTALLED' if state.get('fan_installed') is False else 'OUTPUT_DISABLED' if (state.get('diagnostic') is True or state.get('bench') is True) else 'ON' if state['fan'] else 'OFF'}
     for name, key, low, high in (('gas_raw', 'gas-level', 1, 65534), ('temperature_c', 'temperature', -40, 125)):
         value = state.get(name)
         if type(value) in (int, float) and low <= value <= high:
@@ -50,12 +50,14 @@ def feeds(state):
 
 
 class Snapshot(dict):
-    def __init__(self, values, now, distance_age):
+    def __init__(self, values, now, distance_age, max_age=None):
         super().__init__(values)
-        self.offered_at=now;self.distance_age=distance_age
+        self.offered_at=now;self.distance_age=distance_age;self.max_age=max_age
 
 
 def current_feeds(snapshot, now, diff):
+    maximum=getattr(snapshot,'max_age',None)
+    if type(maximum) is int and not 0<=diff(now,snapshot.offered_at)<=maximum:raise OSError('rover snapshot expired')
     result={k:v for k,v in snapshot.items()}
     if 'obstacle-distance' in result:
         age=getattr(snapshot,'distance_age',None);at=getattr(snapshot,'offered_at',None)
@@ -74,7 +76,7 @@ class Mailbox:
         return self.last is None or self.diff(now, self.last) >= PERIOD
 
     def offer(self, now, state):
-        self.latest = Snapshot(feeds(state),now,state.get('sensors',{}).get('distance_age_ms'))  # Replace a reference under the ESP32 VM GIL.
+        self.latest = Snapshot(feeds(state),now,state.get('sensors',{}).get('distance_age_ms'),state.get('source_max_age_ms'))  # Replace a reference under the ESP32 VM GIL.
         self.last = now
 
 
@@ -191,7 +193,7 @@ def schedule(box, time, send):
             time.sleep_ms(50)
 
 
-def owned_run(box, lock, time, network, send):
+def owned_run(box, lock, time, network, send, deactivate_station=True):
     # Only workers touch this lock. A successor cannot enable STA until the
     # predecessor has completed its final deactivation and released ownership.
     while box.running:
@@ -202,7 +204,7 @@ def owned_run(box, lock, time, network, send):
         schedule(box, time, send)
     finally:
         try:
-            network.WLAN(network.WLAN.IF_STA).active(False)
+            if deactivate_station:network.WLAN(network.WLAN.IF_STA).active(False)
         finally: lock.release()
 
 
@@ -217,10 +219,12 @@ def start(config, time):
     def run():
         import network
         def send(_):
-            station(c, network, time, box)
+            if config.get('role')=='gateway':
+                if not network.WLAN(network.WLAN.IF_STA).isconnected():raise OSError('gateway internet unavailable')
+            else:station(c, network, time, box)
             check_running(box)
             return post(c, box, time)
-        owned_run(box, _station_lock, time, network, send)
+        owned_run(box, _station_lock, time, network, send,deactivate_station=config.get('role')!='gateway')
 
     previous_stack = _thread.stack_size(32768)
     try:

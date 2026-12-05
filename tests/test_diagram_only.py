@@ -131,8 +131,8 @@ class DiagramOnlyTests(unittest.TestCase):
         self.assertEqual(set(machine.pins),{5,9,10})
         self.assertTrue(all(pin.level==0 for pin in machine.pins.values()))
 
-    def test_shared_layout_requires_explicit_hardwired_standby_before_gpio(self):
-        for standby in (None,'gpio'):
+    def test_shared_layout_requires_explicit_standby_before_gpio(self):
+        for standby in (None,'none'):
             c=diagram_config();c['pins']['motor_standby']=14
             if standby is None:del c['motor_standby_mode']
             else:c['motor_standby_mode']=standby

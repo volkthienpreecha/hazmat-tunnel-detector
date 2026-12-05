@@ -3,16 +3,17 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark"><title>Hazmat · Cloud monitor</title>
-  <link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script>
+  <link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/operator.js" defer></script>
 </head>
 <body>
 <header><a class="wordmark" href="/">Hazmat <span>/ Cloud monitor</span></a>
-  <div class="header-state"><i class="dot" id="link-dot"></i><span id="link-label">Connecting</span></div>
+  <div class="header-state"><i class="dot" id="link-dot"></i><span id="link-label">Connecting to cloud</span></div>
+  <button type="button" class="stop" id="usb-stop" disabled hidden><span>Emergency stop</span><kbd>Space / Esc</kbd></button>
 </header>
 <div class="shell">
   <aside class="sidebar"><div class="section-label">Inspection unit</div><h1>Rover 01</h1>
     <span class="mode">Adafruit IO monitoring</span>
-    <nav aria-label="Console sections"><a class="selected" href="#environment">Environment</a></nav>
+    <nav aria-label="Console sections"><a class="selected" href="#environment">Environment</a><a href="#operator">USB controls</a></nav>
   </aside>
   <main>
     <div class="page-title"><div><p class="eyebrow">Mobile environment inspection</p><h2>Inspection overview</h2></div></div>
@@ -23,6 +24,57 @@
       <div id="obstacle-distance"><span>Front distance</span><strong>—</strong><small>Centimetres · calibration pending</small><small class="sample"></small></div>
       <div id="hazard-status"><span>Hazard status</span><strong>—</strong><small class="sample"></small></div>
       <div id="fan-status"><span>Ventilation fan</span><strong>—</strong><small class="sample"></small></div>
+    </section>
+    <section id="operator" aria-labelledby="usb-title">
+      <div class="usb-heading">
+        <div><h3 id="usb-title">Local USB controls</h3><p id="usb-status" role="status">Checking Web Serial availability…</p></div>
+        <button type="button" class="usb-connect" id="usb-connect" disabled>Connect USB gateway</button>
+      </div>
+      <div id="usb-console" hidden>
+        <dl class="usb-snapshot" aria-label="Live USB telemetry">
+          <div><dt>Radio link</dt><dd id="usb-radio">—</dd></div>
+          <div><dt>Local hazard</dt><dd id="usb-hazard">—</dd></div>
+          <div><dt>Front distance</dt><dd id="usb-distance">—</dd></div>
+          <div><dt>Rover motion</dt><dd id="usb-motion">—</dd></div>
+        </dl>
+        <p class="usb-event" id="usb-result" role="status">Waiting for the gateway handshake.</p>
+        <div class="usb-controls">
+          <section class="usb-control" aria-labelledby="usb-drive-title">
+            <div class="section-heading"><h4 id="usb-drive-title">Manual drive</h4><p class="usb-note">20% throttle cap</p></div>
+            <div class="usb-buttons">
+              <button type="button" id="usb-arm" disabled>Arm rover</button>
+              <button type="button" id="usb-disarm" disabled>Disarm</button>
+              <button type="button" id="usb-reset" disabled>Reset stop latch</button>
+            </div>
+            <div class="drive-pad" aria-label="Hold a direction to drive">
+              <button type="button" class="drive forward" data-direction="forward" aria-label="Drive forward" disabled>↑</button>
+              <button type="button" class="drive left" data-direction="left" aria-label="Drive left" disabled>←</button>
+              <div class="pad-center" aria-hidden="true">W A S D</div>
+              <button type="button" class="drive right" data-direction="right" aria-label="Drive right" disabled>→</button>
+              <button type="button" class="drive reverse" data-direction="reverse" aria-label="Drive backward" disabled>↓</button>
+            </div>
+            <p class="drive-help">Hold WASD, an arrow key, or a direction button. Release to stop.</p>
+          </section>
+          <section class="usb-control" aria-labelledby="usb-demo-title">
+            <div class="section-heading"><h4 id="usb-demo-title">Timed inspection</h4></div>
+            <div class="demo-timing">
+              <label for="usb-forward">Forward (s)<input id="usb-forward" type="number" min="0.1" step="0.001" inputmode="decimal" disabled></label>
+              <label for="usb-dwell">Sampling (s)<input id="usb-dwell" type="number" min="0.1" step="0.001" inputmode="decimal" disabled></label>
+            </div>
+            <label class="demo-return" for="usb-return"><input id="usb-return" type="checkbox" disabled>Enable timed return</label>
+            <p class="usb-note" id="usb-demo-limits">Waiting for rover timing limits.</p>
+            <p class="usb-note" id="usb-demo-info">Set the times before starting an inspection.</p>
+            <button type="button" class="primary" id="usb-inspect" disabled>Start inspection</button>
+          </section>
+        </div>
+        <div class="usb-fan">
+          <div><h4>Ventilation</h4><p class="usb-note" id="usb-fan-status">Waiting for local fan telemetry.</p></div>
+          <div class="usb-buttons">
+            <button type="button" id="usb-fan-on" disabled>Force fan on</button>
+            <button type="button" id="usb-fan-auto" disabled>Return fan to automatic</button>
+          </div>
+        </div>
+      </div>
     </section>
     <footer><span>Hazmat Tunnel Detector / MECH100</span></footer>
   </main>

@@ -1,0 +1,133 @@
+import copy
+import json
+import unittest
+from hardware_fakes import FakeMachine,Clock
+from firmware.shared.wireless import RadioPeer
+from firmware.shared.usb import USBSession
+
+KEY=b'0123456789abcdef0123456789abcdef'
+PROFILE=dict(forward_ms=8000,dwell_ms=5000,max_forward_ms=10000,max_dwell_ms=30000)
+
+def rover_config():
+    return dict(role='rover',board='adafruit_feather_esp32s3_tft',rover_mode='bench',hardware_confirmed=False,bench_confirmed=False,
+                diagnostic_confirmed=False,fan_installed=False,gas_powered=False,temperature_model='DS18B20',ultrasonic_location='hazard',ultrasonic_model='RCWL-1601',
+                gas_adc_scale=2,gas_warmup_ms=0,gas_warning_raw=30000,gas_danger_raw=45000,fan_active_high=True,
+                motor_driver='TB6612FNG',motor_layout='single_channel_parallel',motor_standby_mode='gpio',motor_reversal_dead_ms=100,motor_pwm_limit=.2,
+                standby_pulldown_confirmed=False,range_guard_confirmed=False,allow_clear_path_retreat=False,demo_timing=PROFILE,
+                pins=dict(gas_adc=5,temp_onewire=6,fan=9,trig=11,echo=12,motor_pwm=17,motor_a=16,motor_b=10,servo=18,motor_standby=14),
+                radio=dict(peer_mac='020000000002',pmk='11'*16,lmk='22'*16,auth_key=KEY.hex(),channel=6))
+
+class HardwareTests(unittest.TestCase):
+    def test_rover_bench_inert_and_combined_pin_conflicts_rejected(self):
+        from firmware.shared.rover import RoverHardware
+        c=rover_config();machine=FakeMachine();h=RoverHardware(c,machine,Clock())
+        h.apply(dict(armed=True,throttle=.2,steering=1),True);h.safe()
+        self.assertEqual(machine.events,[]);self.assertFalse(h.read()['distance_valid'])
+        for pin,value in (('motor_pwm',5),('motor_standby',9),('servo',35)):
+            bad=copy.deepcopy(c);bad['pins'][pin]=value;machine=FakeMachine()
+            with self.subTest(pin=pin),self.assertRaises(ValueError):RoverHardware(bad,machine,Clock())
+            self.assertEqual(machine.events,[])
+
+    def test_production_requires_physical_gates_and_standby_low_first(self):
+        from firmware.shared.rover import RoverHardware
+        c=rover_config();c.update(rover_mode='production',hardware_confirmed=True,gas_powered=True,fan_installed=True)
+        machine=FakeMachine()
+        with self.assertRaises(ValueError):RoverHardware(c,machine,Clock())
+        self.assertEqual(machine.events,[])
+        c.update(standby_pulldown_confirmed=True,range_guard_confirmed=True)
+        machine=FakeMachine();h=RoverHardware(c,machine,Clock())
+        self.assertEqual(machine.events[0],('pin',14,0));self.assertEqual(machine.pwms[17].duty,0);self.assertEqual(machine.pwms[18].duty,0)
+        h.apply(dict(armed=False,throttle=0,steering=0),True)
+        self.assertEqual(machine.pwms[18].duty,0);self.assertEqual(machine.pins[14].level,0)
+
+class Medium:
+    def __init__(self,mac):self.mac=mac;self.queue=[];self.other=None;self.channel=6;self.connected=True
+    def send(self,p):
+        if self.connected and self.other.connected:self.other.queue.append((self.mac,p))
+        return True
+    def recv(self):return self.queue.pop(0) if self.queue else (None,None)
+
+class Sensors:
+    def __init__(self):self.distance=100;self.gas=1000;self.applied=[];self.bench=False
+    def read(self):return dict(temperature_c=23,gas_raw=self.gas,gas_uv=750000,fan_installed=True,
+                              distance_cm=self.distance,distance_valid=True,distance_age_ms=0,
+                              sensor_status={k:dict(state='ok',age_ms=0) for k in ('temperature','gas','distance','fan')})
+    def apply(self,state,fan):self.applied.append((dict(state),fan))
+    def safe(self):pass
+
+class NodeTests(unittest.TestCase):
+    def setup_nodes(self):
+        from firmware.shared.rover import RoverNode
+        from firmware.shared.operator import OperatorGateway
+        a,b=Medium(b'\x02aaaaa'),Medium(b'\x02bbbbb');a.other=b;b.other=a
+        rp=RadioPeer(a,b.mac,KEY,b'rover123');gp=RadioPeer(b,a.mac,KEY,b'gateway1')
+        c=rover_config();c['rover_mode']='production'
+        self.hardware=Sensors();r=RoverNode(c,self.hardware,rp)
+        usb=USBSession('b'*16,lambda:'challenge1');g=OperatorGateway(gp,usb)
+        self.r,self.g,self.usb,self.seq=r,g,usb,0
+        for now in range(0,1000,10):r.step(now);g.step(now)
+        return r,g
+
+    def command(self,now,action,payload=None):
+        if payload is None:payload={'challenge':self.usb.challenge} if action=='hello' else {}
+        data=b'@HZ1 '+json.dumps(dict(v=1,session='a'*16,seq=self.seq,gateway_session='b'*16,action=action,payload=payload)).encode()+b'\n';self.seq+=1
+        self.g.feed_usb(data,now)
+
+    def run_ticks(self,start,end,heartbeat=True):
+        for now in range(start,end,10):
+            if heartbeat and now%100==0:self.command(now,'heartbeat')
+            self.r.step(now);self.g.step(now)
+
+    def test_live_usb_radio_arm_drive_obstacle_and_fan_cannot_suppress_auto(self):
+        r,g=self.setup_nodes();self.command(1000,'hello');self.run_ticks(1000,1200)
+        self.assertTrue(g.state(1190)['radio_connected'])
+        self.command(1200,'arm');self.run_ticks(1200,1300);self.assertTrue(r.motion.armed)
+        self.command(1300,'drive',dict(throttle=.2,steering=0));self.run_ticks(1300,1400);self.assertEqual(r.motion.throttle,.2)
+        self.hardware.distance=10;self.run_ticks(1400,1500);self.assertEqual(r.motion.throttle,0);self.assertFalse(r.motion.armed)
+        self.command(1500,'fan',{'on':False});self.hardware.gas=50000;self.run_ticks(1500,1700)
+        self.assertTrue(self.hardware.applied[-1][1])
+
+    def test_usb_or_radio_loss_and_estop_do_not_resume(self):
+        for loss in ('usb','radio','stop'):
+            r,g=self.setup_nodes();self.command(1000,'hello');self.run_ticks(1000,1200)
+            self.command(1200,'arm');self.run_ticks(1200,1300)
+            self.command(1300,'drive',dict(throttle=.2,steering=0));self.run_ticks(1300,1400)
+            if loss=='radio':r.peer.transport.connected=False
+            if loss=='stop':self.command(1400,'stop')
+            self.run_ticks(1400,1900,heartbeat=loss!='usb')
+            self.assertFalse(r.motion.armed);self.assertEqual(r.motion.throttle,0)
+            r.peer.transport.connected=True;self.run_ticks(1900,2300)
+            self.assertFalse(r.motion.armed)
+            if loss=='stop':self.assertTrue(r.motion.latched)
+
+    def test_channel_change_after_telemetry_keeps_state_available_but_disarmed(self):
+        r,g=self.setup_nodes();self.assertIsNotNone(g.remote)
+        g.peer.transport.channel=11;g.step(1010)
+        state=g.state(1010)
+        self.assertFalse(state['radio_connected']);self.assertIsNone(state['rover'])
+
+    def test_rearm_after_drive_expiry_does_not_reuse_previous_deadline(self):
+        r,g=self.setup_nodes();self.command(1000,'hello');self.run_ticks(1000,1200)
+        self.command(1200,'arm');self.run_ticks(1200,1300)
+        self.command(1300,'drive',dict(throttle=.2,steering=0));self.run_ticks(1300,1900)
+        self.assertFalse(r.motion.armed)
+        self.command(1900,'arm');self.run_ticks(1900,2000)
+        self.assertTrue(r.motion.armed);self.assertEqual(r.motion.throttle,0)
+
+    def test_reset_uses_obstacle_sample_from_same_tick_and_keeps_stop_latched(self):
+        r,g=self.setup_nodes();self.command(1000,'hello');self.run_ticks(1000,1200)
+        self.command(1200,'stop');self.run_ticks(1200,1300);self.assertTrue(r.motion.latched)
+        self.hardware.distance=3;self.command(1300,'reset');self.run_ticks(1300,1400)
+        self.assertTrue(r.motion.latched);self.assertFalse(r.motion.armed)
+
+    def test_old_receiver_permit_cannot_revive_a_delayed_drive(self):
+        r,g=self.setup_nodes();self.command(1000,'hello');self.run_ticks(1000,1200)
+        self.command(1200,'arm');self.run_ticks(1200,1300)
+        permit=g.remote['permit']
+        self.run_ticks(1300,1800)
+        g.peer.now=1800;g.peer.send('drive',dict(throttle=.2,steering=0,permit=permit));g.peer._flush()
+        self.run_ticks(1800,1900)
+        self.assertIsNone(r.motion.last_drive)
+        self.assertEqual(r.motion.throttle,0)
+
+if __name__=='__main__':unittest.main()

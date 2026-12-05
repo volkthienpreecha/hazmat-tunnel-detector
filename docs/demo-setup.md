@@ -1,4 +1,9 @@
-# Set the times and run the demo
+# Legacy UART demo setup
+
+For the current combined rover and external USB gateway, use
+[ESP-NOW demo and deployment instructions](espnow-deployment.md). Both boards
+now run disabled-output ESP-NOW bench applications; the UART installation and
+AP instructions below describe the preserved earlier architecture.
 
 The configurable demo is prepared in source and packages. Real motor/servo operation is **not enabled**: both boards still have the previous communication-only bench installation, and the driver, regulated load supply, fuse and wiring checks are pending. Physical UART integration was deferred by the user. Host/simulator checks do not establish physical motor behavior.
 

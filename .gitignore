@@ -12,3 +12,6 @@ dist/
 .vercel/
 .env.local
 .env.*.local
+
+# Radio pairing and private per-role configuration
+*.config.local.json

@@ -15,8 +15,8 @@ def motor_prefix(side): return 'motor_' if side == 'drive' else 'motor_' + side 
 
 def motor_pin_names(c):
     sides = motor_sides(c)
-    if sides == ('drive',) and c.get('motor_standby_mode') != 'hardwired_high':
-        raise ValueError('diagram shared drive requires explicit hardwired_high standby; no standby GPIO')
+    if sides == ('drive',) and c.get('motor_standby_mode') not in ('hardwired_high','gpio'):
+        raise ValueError('shared drive requires explicit hardwired_high or gpio standby')
     names = tuple(motor_prefix(side) + suffix for side in sides for suffix in ('pwm','a','b'))
     driver = c.get('motor_driver','L298N')
     standby = c.get('motor_standby_mode','gpio' if driver == 'TB6612FNG' else 'none')

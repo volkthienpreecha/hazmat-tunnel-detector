@@ -1,7 +1,7 @@
 """Bounded NDJSON framing. No machine imports, runs on both Python runtimes."""
 import json
 MAX_FRAME=1024
-KINDS=('hello','heartbeat','telemetry','arm','drive','inspect','stop','reset','ack')
+KINDS=('hello','heartbeat','telemetry','arm','drive','inspect','stop','reset','ack','disarm','fan')
 
 def encode(message):
     data=json.dumps(message).encode()+b'\n'

@@ -4,6 +4,7 @@
 !cloud/
 !cloud/index.html
 !cloud/app.js
+!cloud/operator.js
 !cloud/style.css
 !dashboard/
 !dashboard/style.css

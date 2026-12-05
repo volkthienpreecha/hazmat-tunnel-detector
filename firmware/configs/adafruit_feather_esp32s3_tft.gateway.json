@@ -1,0 +1,26 @@
+{
+  "role": "gateway",
+  "board": "adafruit_feather_esp32s3_tft",
+  "hardware_confirmed": false,
+  "bench_confirmed": false,
+  "pins": {},
+  "display": {
+    "enabled": false
+  },
+  "ap_password": "CHANGE-ME",
+  "operator_token": "CHANGE-ME",
+  "radio": {
+    "peer_mac": "CHANGE-ME",
+    "pmk": "CHANGE-ME",
+    "lmk": "CHANGE-ME",
+    "auth_key": "CHANGE-ME",
+    "channel": 6
+  },
+  "cloud": {
+    "enabled": false,
+    "wifi_ssid": "CHANGE-ME",
+    "wifi_password": "CHANGE-ME",
+    "username": "CHANGE-ME",
+    "key": "CHANGE-ME"
+  }
+}
