@@ -111,4 +111,64 @@ class GatewayClockTests(unittest.TestCase):
         self.assertEqual(sessions[0].last_rx,149)
 
 
+class CompactAckTests(unittest.TestCase):
+    def test_production_acks_roundtrip_with_fixed_stage_indexes_under_80_bytes(self):
+        session=USBSession('b'*16,lambda:'c'*16)
+        for index,stage in enumerate(('queued','rover','rejected')):
+            for accepted in (False,True):
+                with self.subTest(stage=stage,accepted=accepted):
+                    session.ack(request(2147483646),accepted,stage)
+                    canonical=session.responses.pop()
+                    packet=encode_usb(canonical)
+                    compact=[1,'a','b'*16,'a'*16,2147483646,int(accepted),index]
+                    self.assertEqual(json.loads(packet[len(PREFIX):]),compact)
+                    self.assertLess(len(packet),80)
+                    self.assertEqual(expand_usb(compact),canonical)
+                    self.assertEqual(expand_usb(canonical),canonical)
+
+    def test_optional_ack_reason_is_preserved_and_cannot_exceed_96_characters(self):
+        session=USBSession('b'*16,lambda:'c'*16)
+        session.ack(request(1),False,'rejected','x'*120)
+        canonical=session.responses.pop()
+        compact=[1,'a','b'*16,'a'*16,1,0,2,'x'*96]
+        self.assertEqual(json.loads(encode_usb(canonical)[len(PREFIX):]),compact)
+        self.assertEqual(expand_usb(compact)['reason'],'x'*96)
+        with self.assertRaises(ValueError):expand_usb(compact[:-1]+['x'*97])
+        with self.assertRaises(ValueError):encode_usb(dict(canonical,reason='x'*97))
+        with self.assertRaises(ValueError):encode_usb(dict(canonical,extra=True))
+
+    def test_malformed_ack_arrays_are_rejected_and_ack_input_never_renews_control(self):
+        base=[1,'a','b'*16,'a'*16,1,1,0]
+        bad=[base[:-1],base+[None],base+['reason','extra']]
+        for index,values in ((0,(True,1.0,2)),(1,('ack','b',1)),(2,('bad',None)),(3,('bad',None)),
+                             (4,(True,-1,2147483647,1.0)),(5,(True,False,-1,2,1.0)),(6,(True,-1,3,1.0))):
+            for value in values:
+                malformed=list(base);malformed[index]=value;bad.append(malformed)
+        for value in bad:
+            with self.subTest(value=value),self.assertRaises(ValueError):expand_usb(value)
+        session=USBSession('b'*16,lambda:'c'*16);session.feed(line(request()),0)
+        self.assertEqual(session.feed(line(base),100),[])
+        self.assertEqual(session.last_rx,0)
+        self.assertFalse(session.live(200))
+
+    def test_real_ack_queue_uses_small_fifo_writes_and_keeps_both_stages(self):
+        from firmware.shared.usb import StdioUSB
+        class Poll:
+            def poll(self,timeout):return []
+        class Writer:
+            def __init__(self):self.data=''
+            def write(self,value):
+                if len(value)>64:raise AssertionError('USB FIFO write exceeds64bytes')
+                self.data+=value;return len(value)
+        session=USBSession('b'*16,lambda:'c'*16)
+        session.ack(request(2147483646),True,'queued')
+        session.ack(request(2147483646),True,'rover')
+        writer=Writer();endpoint=StdioUSB(object(),writer,Poll())
+        for ack in session.responses:endpoint.offer(ack)
+        endpoint.flush();endpoint.flush()
+        self.assertLess(len(writer.data.encode()),160)
+        decoded=[expand_usb(json.loads(row[len(PREFIX):])) for row in writer.data.splitlines()]
+        self.assertEqual(decoded,session.responses)
+
+
 if __name__=='__main__':unittest.main()

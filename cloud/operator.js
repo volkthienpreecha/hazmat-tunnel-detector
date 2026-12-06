@@ -55,7 +55,7 @@
                 let item;
                 try { item = JSON.parse(decoder.decode(line.subarray(prefixBytes.length,length))); }
                 catch { /* Ignore malformed UTF-8 and JSON. */ }
-                if (object(item)) this.receive(item);
+                if (object(item) || Array.isArray(item)) this.receive(item);
               }
               length = 0;
             } else if (length < line.length) {
@@ -167,6 +167,8 @@
   let state;
   let stateAt = 0;
   const pending = new Map();
+  const controlRequests = new Map();
+  let controlAck;
   let arm;
   let stopRequested = false;
   let resetAccepted = false;
@@ -182,13 +184,17 @@
     bootId(state.rover_session) && integer(state.channel,1,11) && state.rover !== null;
   const motion = () => state?.rover?.motion;
   const manualRc = () => motion()?.motion_mode==='manual_rc';
+  const controlAckFresh = () => authenticated && controlAck &&
+    controlAck.rover===state?.rover_session && controlAck.channel===state?.channel &&
+    clock()-controlAck.at<=freshMs;
+  const localControlUsbFresh = () => usbFresh() || (manualRc() && controlAckFresh());
   const controlRadioFresh = () => {
     if (!state || !Object.hasOwn(state,'control_peer_age_ms')) return radioFresh();
     return usbFresh() && integer(state.control_peer_age_ms,0,freshMs) &&
       state.control_peer_age_ms+clock()-stateAt<=freshMs && bootId(state.rover_session) &&
       integer(state.channel,1,11) && state.rover!==null;
   };
-  const localControlRadioFresh = () => manualRc()?controlRadioFresh():radioFresh();
+  const localControlRadioFresh = () => manualRc()?(controlAckFresh() || controlRadioFresh()):radioFresh();
   const steeringIntent = () => manualRc() && rcSteering!==0;
   const controlIntent = () => !!held || steeringIntent();
   const controlModes = ['sensor_guarded','timed_demo','hazard_range_guarded','manual_rc'];
@@ -216,7 +222,7 @@
     if (portState!=='open') return 'Connect the USB gateway to use local controls.';
     if (!active()) return 'Focus this tab to use local controls.';
     if (!authenticated) return 'Waiting for the USB gateway handshake.';
-    if (!usbFresh()) return 'USB telemetry is stale. Driving is disabled.';
+    if (!localControlUsbFresh()) return 'USB telemetry is stale. Driving is disabled.';
     if (!localControlRadioFresh()) return 'Waiting for fresh rover radio telemetry. Driving is disabled.';
     if (state.bench===true) return fanTest()
       ? 'Driving locked by rover: fan-only mode. Propulsion is disabled.'
@@ -248,6 +254,8 @@
   function resetReady() {
     rcSteering = 0;
     clearHeld();
+    controlRequests.clear();
+    controlAck = undefined;
     connection?.dropQueue(true);
     arm = undefined;
     pending.clear();
@@ -431,6 +439,16 @@
       }
       return;
     }
+    const control = controlRequests.get(item.request_seq);
+    if (control) {
+      if (item.stage==='queued' && item.accepted) return;
+      controlRequests.delete(item.request_seq);
+      if (item.stage==='rover' && item.accepted && manualRc() && clock()-control.at<=freshMs &&
+          control.rover===state?.rover_session && control.channel===state?.channel &&
+          (!controlAck || control.at>controlAck.at)) controlAck=control;
+      checkSafety();
+      return;
+    }
     const record = pending.get(item.request_seq);
     if (!record || clock()-record.at>ackMs) return;
     const {action,payload} = record;
@@ -482,7 +500,18 @@
         demo_run:{forward_ms:m[12],dwell_ms:m[13],return_enabled:m[14]===1},outputs_enabled:m[15]===1}}};
   }
 
+  function expandAck(item) {
+    if (![7,8].includes(item.length) || item[0]!==1 || item[1]!=='a' ||
+        !bootId(item[2]) || !bootId(item[3]) || !integer(item[4],0,2147483646) ||
+        !integer(item[5],0,1) || !integer(item[6],0,2) ||
+        (item.length===8 && (typeof item[7]!=='string' || item[7].length>96))) return null;
+    return {v:1,type:'ack',gateway_session:item[2],session:item[3],request_seq:item[4],
+      accepted:item[5]===1,stage:['queued','rover','rejected'][item[6]],...(item.length===8?{reason:item[7]}:{})};
+  }
+
   function receive(item) {
+    if (Array.isArray(item)) item=expandAck(item);
+    if (!item) return;
     if (item.type==='state') item=expandState(item);
     if (!item) return;
     if (portState!=='open' || item.v!==1 || !bootId(item.gateway_session)) return;
@@ -539,7 +568,12 @@
     void send('drive',{
       throttle:direction==='reverse' ? -throttle : direction==='forward' ? throttle : 0,
       steering
-    },undefined,false,()=>held?.direction===direction && (!manualRc() || rcSteering===steering) && controlIntent() && driveReady());
+    },seq=>{
+      if (!manualRc()) return;
+      for (const [key,value] of controlRequests) if (clock()-value.at>freshMs) controlRequests.delete(key);
+      if (controlRequests.size>=maxQueue) controlRequests.delete(controlRequests.keys().next().value);
+      controlRequests.set(seq,{at:clock(),rover:state.rover_session,channel:state.channel});
+    },false,()=>held?.direction===direction && (!manualRc() || rcSteering===steering) && controlIntent() && driveReady());
   }
 
   function startRenewing() {
@@ -655,7 +689,7 @@
     (state.bench===false || (fanTest() && motion()?.latched===false));
   function render() {
     const open = portState==='open';
-    const local = usbFresh();
+    const local = localControlUsbFresh();
     const radio = localControlRadioFresh();
     const rover = radio ? state.rover : null;
     const linkLabel = !supported ? 'Use desktop Chrome on a secure page or open the dashboard through the localhost serial bridge.' :
@@ -664,7 +698,8 @@
           !active() ? 'USB controls paused while this tab is inactive.' :
             !authenticated ? 'Waiting for USB gateway handshake.' :
               !local ? (state ? 'USB telemetry is stale.' : 'Waiting for USB telemetry.') :
-                fanTest() ? 'USB live · Fan test only' : state.bench ? 'USB live · Stationary bench' : 'USB telemetry live.';
+                fanTest() ? 'USB live · Fan test only' : state.bench ? 'USB live · Stationary bench' :
+                  !usbFresh() && controlAckFresh() ? 'USB control link live.' : 'USB telemetry live.';
     setText($('status'),linkLabel);
     $('status').dataset.state = local ? 'live' : open ? 'warning' : '';
     setText($('connect'),open ? 'Disconnect USB gateway' : 'Connect USB gateway');

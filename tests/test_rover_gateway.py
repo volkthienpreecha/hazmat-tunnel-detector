@@ -244,4 +244,25 @@ class NodeTests(unittest.TestCase):
         self.assertIsNone(r.motion.last_drive)
         self.assertEqual(r.motion.throttle,0)
 
+    def test_drive_keeps_final_rover_ack_without_a_redundant_queued_usb_ack(self):
+        r,g=self.setup_nodes();self.command(1000,'hello');self.run_ticks(1000,1200)
+        self.usb.responses.clear();arm_seq=self.seq
+        self.command(1200,'arm')
+        self.assertTrue(any(row.get('request_seq')==arm_seq and row.get('stage')=='queued'
+                            and row.get('accepted') is True for row in self.usb.responses))
+        self.run_ticks(1200,1300)
+        self.assertTrue(r.motion.armed)
+        self.usb.responses.clear();drive_seq=self.seq
+        self.command(1300,'drive',dict(throttle=.2,steering=1))
+        self.assertFalse(any(row.get('request_seq')==drive_seq and row.get('stage')=='queued'
+                             for row in self.usb.responses))
+        self.run_ticks(1300,1400)
+        self.assertEqual((r.motion.throttle,r.motion.steering),(.2,1))
+        self.assertTrue(any(row.get('request_seq')==drive_seq and row.get('stage')=='rover'
+                            and row.get('accepted') is True for row in self.usb.responses))
+        self.usb.responses.clear();stop_seq=self.seq
+        self.command(1400,'stop')
+        self.assertTrue(any(row.get('request_seq')==stop_seq and row.get('stage')=='queued'
+                            and row.get('accepted') is True for row in self.usb.responses))
+
 if __name__=='__main__':unittest.main()

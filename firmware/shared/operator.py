@@ -47,7 +47,7 @@ class OperatorGateway:
             if seq is None:self.usb.ack(request,False,'rejected','radio busy or awaiting peer');continue
             if action in ('stop','disarm'):self.pending={}
             self.pending[seq]=(request,now,self.usb.owner)
-            self.usb.ack(request,True,'queued')
+            if action!='drive':self.usb.ack(request,True,'queued')
 
     def _receive(self,now,flush=True):
         channel=getattr(self.peer.transport,'channel',None)

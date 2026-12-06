@@ -39,7 +39,7 @@ class USBTests(unittest.TestCase):
 
 class OutputTests(unittest.TestCase):
     def test_state_is_not_discarded_when_heartbeat_ack_has_same_cadence(self):
-        from firmware.shared.usb import StdioUSB,PREFIX
+        from firmware.shared.usb import StdioUSB,PREFIX,expand_usb
         class Poll:
             def poll(self,timeout):return []
         class Writer:
@@ -48,15 +48,16 @@ class OutputTests(unittest.TestCase):
         writer=Writer();endpoint=StdioUSB(object(),writer,Poll())
         for now in range(0,4000,10):
             if now%100==0:
-                endpoint.offer(dict(type='ack',request_seq=now,accepted=True))
+                endpoint.offer(dict(v=1,type='ack',gateway_session='b'*16,session='a'*16,
+                                    request_seq=now,accepted=True,stage='queued'))
                 endpoint.offer(dict(type='state',padding='x'*1000))
             if now%500==0:endpoint.offer(dict(type='hello'))
             endpoint.flush()
-        frames=[json.loads(line[len(PREFIX):]) for line in writer.data.encode().split(b'\n')[:-1] if line.startswith(PREFIX)]
+        frames=[expand_usb(json.loads(line[len(PREFIX):])) for line in writer.data.encode().split(b'\n')[:-1] if line.startswith(PREFIX)]
         self.assertGreater(sum(frame.get('type')=='state' for frame in frames),10)
 
     def test_hello_ack_can_complete_within_lease_behind_large_state(self):
-        from firmware.shared.usb import StdioUSB
+        from firmware.shared.usb import StdioUSB,expand_usb
         class Poll:
             def poll(self,timeout):return []
         class Writer:
@@ -64,9 +65,10 @@ class OutputTests(unittest.TestCase):
             def write(self,data):self.data+=data;return len(data)
         writer=Writer();endpoint=StdioUSB(object(),writer,Poll())
         endpoint.offer(dict(type='state',padding='x'*1800));endpoint.flush()
-        endpoint.offer(dict(type='ack',request_seq=7,accepted=True))
+        endpoint.offer(dict(v=1,type='ack',gateway_session='b'*16,session='a'*16,
+                            request_seq=7,accepted=True,stage='queued'))
         for _ in range(12):endpoint.flush() #120ms loop budget: reply must finish before200mslease.
-        self.assertTrue(any(json.loads(line[5:]).get('request_seq')==7 for line in writer.data.splitlines()))
+        self.assertTrue(any(expand_usb(json.loads(line[5:])).get('request_seq')==7 for line in writer.data.splitlines()))
 
     def test_input_tick_can_receive_hello_and_heartbeat_without_backlog(self):
         from firmware.shared.usb import StdioUSB,USBSession

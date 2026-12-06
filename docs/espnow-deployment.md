@@ -159,6 +159,12 @@ starts OFF, and clears on stop, disarm or control-link loss. Automatic inspectio
 is unavailable in this mode. The public/default `hazard_range_guarded` profile
 retains environmental/range interlocks and automatic ventilation; RC mode must
 be selected explicitly in the private rover configuration.
+RC control freshness uses authenticated radio receipts and correlated accepted
+drive replies independently of sensor-display cadence, within the existing
+500 ms budget. Reply freshness is anchored to the request's send time; delayed,
+replayed, rejected or queued-only replies cannot extend it. USB acknowledgments
+are compact, and streaming drive requests receive their final rover reply
+without a redundant queued reply, keeping telemetry from being crowded out.
 Keyboard focus inside a trend chart navigates samples without driving;
 Space/Escape still triggers emergency stop.
 Space/Escape or the emergency-stop button latches stop. The same button then

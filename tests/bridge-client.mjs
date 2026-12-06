@@ -97,7 +97,9 @@ test('actual client and isolated HTTP bridge exchange frames then reject a close
         }
         while(buffer.includes('\n')) {
           const end=buffer.indexOf('\n');const line=buffer.slice(0,end);buffer=buffer.slice(end+1);
-          const item=JSON.parse(line.slice(5));if(item.request_seq===seq)response=item;
+          const wire=JSON.parse(line.slice(5));
+          const item=Array.isArray(wire)?{request_seq:wire[4],accepted:wire[5]===1,stage:['queued','rover','rejected'][wire[6]]}:wire;
+          if(item.request_seq===seq)response=item;
         }
       }
       assert.equal(response.stage,'rover');assert.equal(response.accepted,true);

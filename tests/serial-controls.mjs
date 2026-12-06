@@ -111,10 +111,8 @@ async function request(page, action) {
 async function ack(page,seq,stage='rover',accepted=true,gateway=boot,session) {
   const outgoing = (await frames(page)).findLast(item=>item.seq===seq&&item.gateway_session===gateway);
   assert.ok(outgoing,'expected an outbound request to acknowledge');
-  return receive(page,{
-    type:'ack',v:1,gateway_session:gateway,session:session??outgoing.session,request_seq:seq,accepted,stage,
-    ...(accepted?{}:{reason:'blocked by rover'})
-  });
+  return receive(page,[1,'a',gateway,session??outgoing.session,seq,accepted?1:0,
+    ['queued','rover','rejected'].indexOf(stage),...(accepted?[]:['blocked by rover'])]);
 }
 function snapshot(change={}, roverChange={}, motionChange={}) {
   return {...fixture,...change,rover:{
@@ -401,6 +399,9 @@ async function testRcSteeringPersistsAndCombinesWithHeldDrive(browser) {
 }
 
 export async function runSerialControlTests(browser) {
+  await testRcOlderReplyCannotMoveControlFreshnessBackwards(browser);
+  await testRcOnlyFreshAcceptedControlRepliesSustainAuthority(browser);
+  await testRcAcceptedControlRepliesKeepSteeringThroughDelayedState(browser);
   await testRcSteeringUsesControlLinkAgeInsteadOfSensorRoundtrip(browser);
   await testRcCanCombineInputsWhileArming(browser);
   await testRcSteeringPersistsAndCombinesWithHeldDrive(browser);
@@ -415,6 +416,60 @@ export async function runSerialControlTests(browser) {
   await testFocusVisibilityAndChartSafety(browser);
   await testReadWriteFailuresAndLineLimits(browser);
   await testFanBenchRemainsIsolated(browser);
+}
+
+async function testRcOlderReplyCannotMoveControlFreshnessBackwards(browser) {
+  const {page}=await openConsole(browser);
+  const rc=(armed=false)=>snapshot({control_peer_age_ms:5}, {}, {motion_mode:'manual_rc',manual_throttle_limit:.5,armed,phase:armed?'manual':'idle'});
+  try {
+    await handshake(page,'native',rc());await page.keyboard.press('a');await ack(page,(await request(page,'arm')).seq);
+    await receive(page,rc(true));await page.clock.runFor(100);const older=await request(page,'drive');
+    await page.clock.runFor(100);await ack(page,(await request(page,'drive')).seq);
+    await page.clock.runFor(100);await ack(page,older.seq);await page.clock.runFor(350);
+    assert.equal((await frames(page)).some(x=>x.action==='disarm'),false,'late older ACK cannot replace the newer control timestamp');
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:-1});
+  }finally{await page.close();}
+}
+
+async function testRcOnlyFreshAcceptedControlRepliesSustainAuthority(browser) {
+  for(const kind of ['queued','rejected','wrong-owner','replay']) {
+    const {page}=await openConsole(browser);
+    const rc=(armed=false)=>snapshot({control_peer_age_ms:5}, {}, {motion_mode:'manual_rc',manual_throttle_limit:.5,armed,phase:armed?'manual':'idle'});
+    try {
+      await handshake(page,'native',rc());await page.keyboard.press('d');await ack(page,(await request(page,'arm')).seq);
+      await receive(page,rc(true));await page.clock.runFor(100);
+      const first=await request(page,'drive');
+      if(kind==='replay')await ack(page,first.seq);
+      for(let i=0;i<7;i++) {
+        const seq=kind==='replay'?first.seq:(await request(page,'drive')).seq;
+        await ack(page,seq,kind==='queued'?'queued':'rover',kind!=='rejected',boot,kind==='wrong-owner'?'f'.repeat(16):undefined);
+        await page.clock.runFor(100);
+      }
+      assert.ok(await request(page,'disarm'),kind+' cannot renew control authority');
+      assert.match(await page.locator('#usb-drive-help').innerText(),/Steering: centre/);
+    }finally{await page.close();}
+  }
+}
+
+async function testRcAcceptedControlRepliesKeepSteeringThroughDelayedState(browser) {
+  const {page}=await openConsole(browser);
+  const rc=(armed=false)=>snapshot({control_peer_age_ms:5}, {}, {motion_mode:'manual_rc',manual_throttle_limit:.5,armed,phase:armed?'manual':'idle'});
+  try {
+    await handshake(page,'native',rc());await page.keyboard.press('a');
+    await ack(page,(await request(page,'arm')).seq);await receive(page,rc(true));await page.clock.runFor(100);
+    for(let i=0;i<10;i++) {
+      await ack(page,(await request(page,'drive')).seq);
+      await page.clock.runFor(100);
+      assert.equal((await frames(page)).some(x=>x.action==='disarm'),false,'confirmed control replies keep RC alive even when sensor-state delivery pauses');
+      assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:-1});
+    }
+    await page.keyboard.down('w');assert.deepEqual((await request(page,'drive')).payload,{throttle:.5,steering:-1});
+    await page.keyboard.up('w');assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:-1});
+    const stale=await request(page,'drive');await page.clock.runFor(600);
+    assert.ok(await request(page,'disarm'),'actual control silence still removes authority');
+    const offset=(await frames(page)).length;await ack(page,stale.seq);await receive(page,rc());await page.clock.runFor(100);
+    assert.equal((await frames(page)).slice(offset).some(x=>['arm','drive'].includes(x.action)),false,'late acknowledgement cannot restore old steering or propulsion');
+  }finally{await page.close();}
 }
 
 async function testRcSteeringUsesControlLinkAgeInsteadOfSensorRoundtrip(browser) {

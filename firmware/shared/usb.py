@@ -6,6 +6,7 @@ PREFIX=b'@HZ1 '
 MAX_LINE=2048
 USB_LEASE_MS=200
 ACTIONS=('hello','heartbeat','arm','drive','inspect','stop','disarm','reset','fan')
+ACK_STAGES=('queued','rover','rejected')
 
 
 def encode_usb(message):
@@ -16,6 +17,11 @@ def encode_usb(message):
         elif action=='drive':payload=[payload['throttle'],payload['steering']]
         elif action=='fan':payload=payload['on']
         message=[1,message['seq'],message['session'],message['gateway_session'],ACTIONS.index(action),payload]
+    elif message.get('type')=='ack':
+        if not _valid_ack(message):raise ValueError('invalid application acknowledgement')
+        compact=[1,'a',message['gateway_session'],message['session'],message['request_seq'],int(message['accepted']),ACK_STAGES.index(message['stage'])]
+        if 'reason' in message:compact.append(message['reason'])
+        message=compact
     elif message.get('type')=='state' and message.get('rover') is not None:
         from .wireless import _state
         message=dict(message);message['rover_compact']=_state(message.pop('rover'))
@@ -26,6 +32,13 @@ def encode_usb(message):
 
 def expand_usb(message):
     if isinstance(message,list):
+        if len(message)>1 and message[1]=='a':
+            if len(message) not in (7,8) or type(message[5]) is not int or message[5] not in (0,1) or type(message[6]) is not int or not 0<=message[6]<len(ACK_STAGES):raise ValueError('invalid compact acknowledgement')
+            compact=message
+            message=dict(v=compact[0],type='ack',gateway_session=compact[2],session=compact[3],request_seq=compact[4],accepted=compact[5]==1,stage=ACK_STAGES[compact[6]])
+            if len(compact)==8:message['reason']=compact[7]
+            if not _valid_ack(message):raise ValueError('invalid compact acknowledgement')
+            return message
         if len(message)!=6 or type(message[4]) is not int or not 0<=message[4]<len(ACTIONS):raise ValueError('invalid compact request')
         action=ACTIONS[message[4]];payload=message[5]
         if action=='hello':payload=dict(challenge=payload)
@@ -61,6 +74,16 @@ def _valid_request(value):
             and type(value['v']) is int and value['v']==1 and _hex(value['session']) and _hex(value['gateway_session'])
             and type(value['seq']) is int and 0<=value['seq']<2147483647
             and value['action'] in ACTIONS and valid_payload(value['action'],value['payload']))
+
+
+def _valid_ack(value):
+    fields=set(('v','type','gateway_session','session','request_seq','accepted','stage'))
+    return (isinstance(value,dict) and set(value) in (fields,fields|{'reason'})
+            and type(value['v']) is int and value['v']==1 and value['type']=='ack'
+            and _hex(value['gateway_session']) and _hex(value['session'])
+            and type(value['request_seq']) is int and 0<=value['request_seq']<2147483647
+            and type(value['accepted']) is bool and value['stage'] in ACK_STAGES
+            and ('reason' not in value or isinstance(value['reason'],str) and len(value['reason'])<=96))
 
 
 class USBSession:
