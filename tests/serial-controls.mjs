@@ -324,10 +324,10 @@ async function testManualRcIgnoresSensorsButRequiresLiveControl(browser) {
     const compact={...fixture,rover_compact:[5,null,null,null,null,null,0,1,0,0,0,[3,null,3,null,3,null,8,null],
       [1,0,0,1,1,0,0,0,8000,5000,10000,30000,8000,5000,0,1,.5,1],0,0,0]};delete compact.rover;
     for(let i=0;i<20;i++){await receive(page,compact);await page.clock.runFor(100);}
-    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0},'steering click centres after two seconds');
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:1},'RC steering selection persists after two seconds');
     await page.keyboard.down('w');
-    assert.deepEqual((await request(page,'drive')).payload,{throttle:.5,steering:0});
-    await page.keyboard.up('w');assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0});
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:.5,steering:1});
+    await page.keyboard.up('w');assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:1});
     assert.ok(await page.evaluate(()=>Math.max(...serialFixture.wireSizes)<100),'heartbeat and drive requests fit within100bytes');
     await page.getByRole('button',{name:'Fan off',exact:true}).click();
     assert.deepEqual((await request(page,'fan')).payload,{on:false});
@@ -364,7 +364,45 @@ async function testHeldWAndSContinueWithoutRepeatedKeypresses(browser) {
   }finally{await page.close();}
 }
 
+async function testRcSteeringPersistsAndCombinesWithHeldDrive(browser) {
+  const {page,errors}=await openConsole(browser);
+  const rc=(armed=false)=>snapshot({}, {}, {motion_mode:'manual_rc',manual_throttle_limit:.5,armed,phase:armed?'manual':'idle'});
+  try {
+    await handshake(page,'native',rc());
+    await page.keyboard.down('a');const proposed=await request(page,'arm');await page.keyboard.up('a');
+    assert.equal((await frames(page)).some(x=>x.action==='disarm'),false,'steering selection survives key release while arming');
+    await ack(page,proposed.seq);await receive(page,rc(true));await page.clock.runFor(100);
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:-1});
+    await page.keyboard.down('w');assert.deepEqual((await request(page,'drive')).payload,{throttle:.5,steering:-1},'W preserves selected steering');
+    await page.keyboard.down('d');assert.deepEqual((await request(page,'drive')).payload,{throttle:.5,steering:1},'D changes steering without interrupting propulsion');
+    await page.keyboard.up('d');await page.keyboard.up('w');
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:1},'releasing W stops propulsion while retaining steering');
+    for(let i=0;i<30;i++){await receive(page,rc(true));await page.clock.runFor(100);}
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:1},'steering persists beyond the old two-second click timeout');
+    await page.keyboard.down('s');assert.deepEqual((await request(page,'drive')).payload,{throttle:-.5,steering:1});
+    await page.keyboard.press('c');assert.deepEqual((await request(page,'drive')).payload,{throttle:-.5,steering:0},'C centres without stopping held reverse');
+    await page.keyboard.up('s');assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0});
+    await page.getByRole('button',{name:'Steer left',exact:true}).click();
+    await forwardButton(page).click();assert.deepEqual((await request(page,'drive')).payload,{throttle:.5,steering:-1},'forward button preserves selected angle');
+    for(let i=0;i<6;i++){await receive(page,rc(true));await page.clock.runFor(100);}
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:-1});
+    await page.getByRole('button',{name:'Centre steering',exact:true}).click();
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0});
+    await page.keyboard.press('d');await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    const disarm=await request(page,'disarm');await ack(page,disarm.seq);
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await receive(page,announce(boot,'fedcba9876543210'));await ack(page,(await request(page,'hello')).seq,'queued');await receive(page,rc());
+    const offset=(await frames(page)).length;await page.clock.runFor(100);
+    assert.equal((await frames(page)).slice(offset).some(x=>['arm','drive'].includes(x.action)),false,'focus recovery never replays steering');
+    await page.keyboard.down('w');await ack(page,(await request(page,'arm')).seq);await receive(page,rc(true));await page.clock.runFor(100);
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:.5,steering:0},'new drive after focus recovery starts straight');
+    await page.keyboard.up('w');assert.deepEqual(errors,[]);
+  }finally{await page.close();}
+}
+
 export async function runSerialControlTests(browser) {
+  await testRcCanCombineInputsWhileArming(browser);
+  await testRcSteeringPersistsAndCombinesWithHeldDrive(browser);
   await testHeldWAndSContinueWithoutRepeatedKeypresses(browser);
   await testManualRcIgnoresSensorsButRequiresLiveControl(browser);
   await testSingleClickArmsPulsesAndStops(browser);
@@ -376,4 +414,18 @@ export async function runSerialControlTests(browser) {
   await testFocusVisibilityAndChartSafety(browser);
   await testReadWriteFailuresAndLineLimits(browser);
   await testFanBenchRemainsIsolated(browser);
+}
+
+async function testRcCanCombineInputsWhileArming(browser) {
+  const {page}=await openConsole(browser);
+  const rc=(armed=false)=>snapshot({}, {}, {motion_mode:'manual_rc',manual_throttle_limit:.5,armed,phase:armed?'manual':'idle'});
+  try {
+    await handshake(page,'native',rc());
+    await page.keyboard.down('a');const proposed=await request(page,'arm');
+    await page.keyboard.down('w');await page.keyboard.up('a');
+    assert.equal((await frames(page)).filter(x=>x.action==='arm').length,1,'combined input shares one arm request');
+    await ack(page,proposed.seq);await receive(page,rc(true));await page.clock.runFor(100);
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:.5,steering:-1},'W joins selected steering during arming');
+    await page.keyboard.up('w');assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:-1});
+  }finally{await page.close();}
 }

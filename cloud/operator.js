@@ -171,6 +171,7 @@
   let stopRequested = false;
   let resetAccepted = false;
   let held;
+  let rcSteering = 0;
   let driveTimer;
 
   const report = message => setText($('result'),message);
@@ -181,6 +182,8 @@
     bootId(state.rover_session) && integer(state.channel,1,11) && state.rover !== null;
   const motion = () => state?.rover?.motion;
   const manualRc = () => motion()?.motion_mode==='manual_rc';
+  const steeringIntent = () => manualRc() && rcSteering!==0;
+  const controlIntent = () => !!held || steeringIntent();
   const controlModes = ['sensor_guarded','timed_demo','hazard_range_guarded','manual_rc'];
   const fanTest = () => state?.bench===true && state.rover?.fan_installed===true &&
     typeof state.rover.fan==='boolean' && state.rover.sensor_status?.fan?.state==='commanded_only';
@@ -199,7 +202,7 @@
   const demoPhases = {inspect:'Forward',turnaround:'Sampling',ventilate:'Ventilating',retreat:'Returning'};
   const demoActive = () => radioFresh() && motion()?.armed===true && Object.hasOwn(demoPhases,motion().phase);
   const pendingAction = action => [...pending.values()].some(record=>record.action===action);
-  const waitingForArm = () => !!held && !!arm && healthy() && !stopRequested && motion().latched===false &&
+  const waitingForArm = () => controlIntent() && !!arm && healthy() && !stopRequested && motion().latched===false &&
     (!arm.accepted || !arm.observed);
 
   function driveReason() {
@@ -218,19 +221,25 @@
     if (!manualRc() && state.rover.hazard!=='normal') return 'Driving blocked by hazard status: '+title(state.rover.hazard)+'.';
     if (demoActive()) return 'Inspection in progress. Manual driving is unavailable.';
     if (arm && (!arm.accepted || !arm.observed)) return 'Preparing controls…';
-    if (driveReady() || canArm()) return 'Click a direction, or hold WASD. Release keys to stop.';
+    if (driveReady() || canArm()) return manualRc()
+      ? 'Select steering with A/D; hold W/S to drive. Release W/S to stop.'
+      : 'Click a direction, or hold WASD. Release keys to stop.';
     return 'Waiting for the rover to disarm before granting new driving authority.';
   }
 
   function clearHeld() {
     const prior = held;
     held = null;
-    clearInterval(driveTimer);
+    if (!steeringIntent()) {
+      clearInterval(driveTimer);
+      driveTimer = undefined;
+    }
     prior?.button.classList.remove('active');
     return prior;
   }
 
   function resetReady() {
+    rcSteering = 0;
     clearHeld();
     connection?.dropQueue(true);
     arm = undefined;
@@ -375,7 +384,7 @@
     state = item;
     stateAt = clock();
     if (linkChanged) {
-      const hadAuthority = arm || held;
+      const hadAuthority = arm || held || rcSteering!==0;
       if (hadAuthority) void stop();
       else resetReady();
     }
@@ -487,10 +496,13 @@
       motion()?.latched===true || (!demoActive() && !healthy()) ||
       ((!arm.accepted || !arm.observed) && arm.at!==undefined && clock()-arm.at>ackMs));
     if (lostAuthority) {
-      if (held || telemetryArmed || arm.accepted) void stop();
+      if (controlIntent() || telemetryArmed || arm.accepted) void stop();
       else resetReady();
     }
-    if (held && !driveReady() && !waitingForArm()) release();
+    if (controlIntent() && !driveReady() && !waitingForArm()) {
+      if (steeringIntent()) void stop();
+      else release();
+    }
   }
 
   function pause() {
@@ -503,22 +515,48 @@
 
   function release() {
     if (!clearHeld()) return;
-    if (driveReady()) void send('drive',{throttle:0,steering:0},undefined,true);
-    else if (authenticated) void stop();
+    if (driveReady()) void send('drive',{throttle:0,steering:manualRc()?rcSteering:0},undefined,true);
+    else if (authenticated && !waitingForArm()) void stop();
     render();
   }
 
   function renew() {
-    if (!held) return;
-    if (!driveReady()) { if (!waitingForArm()) release(); return; }
-    if (held.pulseMs && held.until===undefined) held.until=clock()+held.pulseMs;
-    if (held.until!==undefined && clock()>=held.until) { release(); return; }
-    const {direction} = held;
+    if (!controlIntent()) return;
+    if (!driveReady()) { if (!waitingForArm()) checkSafety(); return; }
+    if (held?.pulseMs && held.until===undefined) held.until=clock()+held.pulseMs;
+    if (held?.until!==undefined && clock()>=held.until) { release(); return; }
+    const direction = held?.direction;
     const throttle = Math.min(.5,motion().manual_throttle_limit);
+    const steering = manualRc() ? rcSteering : direction==='left' ? -1 : direction==='right' ? 1 : 0;
     void send('drive',{
       throttle:direction==='reverse' ? -throttle : direction==='forward' ? throttle : 0,
-      steering:direction==='left' ? -1 : direction==='right' ? 1 : 0
-    },undefined,false,()=>held?.direction===direction && driveReady());
+      steering
+    },undefined,false,()=>held?.direction===direction && (!manualRc() || rcSteering===steering) && controlIntent() && driveReady());
+  }
+
+  function startRenewing() {
+    if (driveTimer===undefined) driveTimer = setInterval(renew,renewMs);
+  }
+
+  function selectSteering(value) {
+    if (!manualRc()) return;
+    if (value===0) {
+      rcSteering = 0;
+      if (held) renew();
+      else {
+        clearInterval(driveTimer);
+        driveTimer = undefined;
+        if (driveReady()) void send('drive',{throttle:0,steering:0},undefined,true);
+        else if (arm && authenticated) void stop();
+      }
+    } else {
+      if (!driveReady() && !canArm() && !waitingForArm()) { report(driveReason()); render(); return; }
+      rcSteering = value;
+      if (driveReady()) renew();
+      else if (!arm) void command('arm');
+      startRenewing();
+    }
+    render();
   }
 
   function hold(button, source, pulseMs=0) {
@@ -531,12 +569,12 @@
       }
       return;
     }
-    if (!driveReady() && !canArm()) { report(driveReason()); render(); return; }
+    if (!driveReady() && !canArm() && !waitingForArm()) { report(driveReason()); render(); return; }
     held = {button,direction:button.dataset.direction,source,pulseMs};
     button.classList.add('active');
     if (driveReady()) renew();
-    else void command('arm');
-    driveTimer = setInterval(renew,renewMs);
+    else if (!arm) void command('arm');
+    startRenewing();
     render();
   }
 
@@ -545,8 +583,9 @@
       if (event.button!==0 || button.disabled) return;
       focused=document.hasFocus();
       event.preventDefault();
-      if (held) release();
       const steering=button.dataset.direction==='left' || button.dataset.direction==='right';
+      if (manualRc() && steering) { selectSteering(button.dataset.direction==='left'?-1:1); return; }
+      if (held) release();
       hold(button,'click',steering?2000:500);
     });
   }
@@ -562,12 +601,19 @@
     if (event.altKey || event.ctrlKey || event.metaKey || event.target.closest?.('input,select,textarea,[contenteditable],[data-trend-chart]')) return;
     const key = event.key.toLowerCase();
     const direction = Object.hasOwn(keys,key) && keys[key];
-    if (direction) {
+    if (manualRc() && (key==='c' || direction==='left' || direction==='right')) {
+      event.preventDefault();
+      if (!event.repeat) selectSteering(key==='c'?0:direction==='left'?-1:1);
+    } else if (direction) {
       event.preventDefault();
       if (!event.repeat) hold(buttons.find(button=>button.dataset.direction===direction),key);
     } else if (key==='enter' && buttons.includes(event.target)) {
       event.preventDefault();
-      if (!event.repeat) hold(event.target,key);
+      if (!event.repeat) {
+        const steering=event.target.dataset.direction;
+        if (manualRc() && (steering==='left' || steering==='right')) selectSteering(steering==='left'?-1:1);
+        else hold(event.target,key);
+      }
     }
   });
   window.addEventListener('keyup',event=>{ if (held?.source===event.key.toLowerCase()) release(); });
@@ -591,6 +637,7 @@
   });
   $('fan-on').addEventListener('click',()=>{ if (canFan()) void command('fan',{on:true}); });
   $('fan-auto').addEventListener('click',()=>{ if (canFan()) void command('fan',{on:false}); });
+  $('centre').addEventListener('click',()=>selectSteering(0));
 
   const armConditions = () => healthy() && !stopRequested && !pendingAction('disarm') &&
     motion().latched===false && motion().armed===false;
@@ -623,7 +670,17 @@
     $('stop-shortcut').hidden=latched;
     // Keep the pad clickable for focus and clear lockout feedback. hold() is
     // authoritative: unavailable/stale/latched state never queues movement.
-    for (const button of buttons) button.disabled = !open;
+    for (const button of buttons) {
+      button.disabled = !open;
+      button.classList.toggle('active',button===held?.button || (manualRc() &&
+        ((button.dataset.direction==='left' && rcSteering===-1) || (button.dataset.direction==='right' && rcSteering===1))));
+    }
+    $('centre').hidden = !manualRc();
+    $('centre').disabled = !open;
+    $('key-label').hidden = manualRc();
+    setText($('drive-help'),manualRc()
+      ? 'A/D or ←/→ select steering; C or Centre straightens. W/S or ↑/↓ drive with that angle. Release to stop propulsion. Steering: '+(rcSteering<0?'left':rcSteering>0?'right':'centre')+'.'
+      : 'Click ↑/↓ for ½ second or ←/→ for 2 seconds. Hold keys to run; release to stop.');
     if ($('throttle-limit')) setText($('throttle-limit'),rover && number(rover.motion.manual_throttle_limit,.01,.5)
       ? Math.round(rover.motion.manual_throttle_limit*100)+'% throttle cap' : 'Waiting for rover speed limit');
     if ($('drive-reason')) setText($('drive-reason'),driveReason());

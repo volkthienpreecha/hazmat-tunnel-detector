@@ -109,25 +109,31 @@ For local control, open the localhost dashboard served by the serial bridge belo
 then click **Connect USB gateway**. The Vercel page remains optional for cloud
 monitoring or direct Web Serial use. Select the external gateway for Web Serial.
 The manual view contains arrows/WASD, fan controls and one emergency-stop control.
-Click a forward/back arrow for a half-second action or a steering arrow for a
-two-second turn, or hold a direction key to
-request continuous control until release. Arming is handled internally. A queued
+Click a forward/back arrow for a half-second action, or hold W/S or up/down to
+drive until release. Arming is handled internally. A queued
 USB reply is distinct from a rover acknowledgment: movement begins only after
 the accepted rover arm reply and fresh armed telemetry. Click duration starts
-at the first permitted drive and finishes automatically at zero/centre. Releasing
-a direction key while arming cancels that intent and disarms; a late reply cannot
-start it. Connection, focus or peer recovery never replays either intent.
+at the first permitted drive and finishes automatically at zero throttle. In RC
+mode, A/D or left/right select a steering angle that remains after key release;
+W/S drive with the selected angle. Steering can change while W/S remain held.
+Releasing W/S stops propulsion and retains steering, including zero-throttle
+renewals between drive actions. C or the central **Centre** button returns
+steering to straight without interrupting held propulsion. Clearing steering
+while idle never arms or starts movement. Connection, focus or peer recovery
+never replays an earlier steering or propulsion intent.
 The standalone Arm/Disarm/Reset buttons and timed-inspection panel were removed
 from this view. Existing firmware inspection timing remains unchanged. Keep the
 page focused and the USB gateway connected throughout.
 
-WASD/arrows and active click actions renew commands at 100 ms; release or click
-expiry commands zero throttle and centred steering.
+Held keys, active click actions and retained RC steering renew commands at 100 ms.
+Release or click expiry commands zero throttle.
 The manual-drive panel explains the current lockout. Fan-only or stationary
 bench mode disables arming and movement even when sensor telemetry is live.
 An accepted arm reply must also be followed by fresh armed rover telemetry.
-W/S and up/down drive forward/reverse with centred steering. A/D and left/right
-steer with zero propulsion. Releasing stops propulsion and centres steering.
+The default guarded profile retains its original controls: W/S drive with
+centred steering; A/D steer with zero propulsion, steering clicks last two
+seconds, and release centres steering. Releasing a key while arming cancels
+that guarded intent and disarms; a late reply cannot start it.
 The rover advertises its manual throttle cap: the public default remains 20%,
 and an explicitly configured private `manual_throttle_limit` may be at most 50%.
 Motor channel PWM caps still apply independently. The supervised assembled-rover
@@ -158,8 +164,9 @@ Space/Escape still triggers emergency stop.
 Space/Escape or the emergency-stop button latches stop. The same button then
 offers **Resume controls** when conditions are healthy; only that explicit click
 requests a reset. Direction keys never reset the latch. Resume does not arm or
-move: a fresh held direction is required. Focus loss, hidden page, USB loss,
-stale commands and radio loss remove authority.
+move: a fresh direction or steering selection is required. Focus loss, hidden
+page, USB loss, peer change, stale commands and radio loss remove authority
+and clear retained RC steering.
 The USB lease is 200 ms; rover permits expire at 250 ms and manual command
 deadline is anchored to a receiver-issued permit at 450 ms. Watchdogs remain
 2 seconds, and motor reversal retains its 100 ms dead time.

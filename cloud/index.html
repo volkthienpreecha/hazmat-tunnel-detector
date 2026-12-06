@@ -39,11 +39,12 @@
             <div class="drive-pad" aria-label="Hold a direction to drive">
               <button type="button" class="drive forward" data-direction="forward" aria-label="Drive forward" disabled>↑</button>
               <button type="button" class="drive left" data-direction="left" aria-label="Steer left" disabled>←</button>
-              <div class="pad-center" aria-hidden="true">W A S D</div>
+              <div class="pad-center" id="usb-key-label" aria-hidden="true">W A S D</div>
+              <button type="button" class="pad-center" id="usb-centre" aria-label="Centre steering" hidden disabled>Centre<br>C</button>
               <button type="button" class="drive right" data-direction="right" aria-label="Steer right" disabled>→</button>
               <button type="button" class="drive reverse" data-direction="reverse" aria-label="Drive backward" disabled>↓</button>
             </div>
-            <p class="drive-help">Click ↑/↓ for ½ second or ←/→ for 2 seconds. Hold keys to run; release to stop.</p>
+            <p class="drive-help" id="usb-drive-help">Click ↑/↓ for ½ second or ←/→ for 2 seconds. Hold keys to run; release to stop.</p>
           </section>
         </div>
         <div class="usb-fan">
