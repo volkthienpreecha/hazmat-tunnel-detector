@@ -11,21 +11,27 @@ import threading
 import sys
 import time
 import urllib.request
+from urllib.parse import parse_qs,urlsplit
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from firmware.shared.usb import PREFIX,MAX_LINE,encode_usb,expand_usb,valid_payload
 from firmware.shared.telemetry import feeds,options
 
 ROOT=Path(__file__).resolve().parents[1]
+MAX_CONNECTIONS=32
+CONNECTION_IDLE_S=2
+WRITE_WAIT_S=.08
 
 
 class Bridge:
     def __init__(self,serial):
         self.serial=serial;self.lock=threading.Lock();self.write_lock=threading.Lock()
+        self.changed=threading.Condition(self.lock)
+        self.clock=time.monotonic;self.connections={};self.last_connection=None
         self.rows=deque(maxlen=64);self.cursor=0;self.buffer=bytearray();self.discard=False
         self.latest=None;self.latest_at=None;self.last_request=None;self.running=True
 
     def ingest(self,data,now):
-        with self.lock:
+        with self.changed:
             self.cursor+=1;self.rows.append((self.cursor,bytes(data)))
             for byte in data:
                 if byte==10:
@@ -38,14 +44,40 @@ class Bridge:
                 elif not self.discard:
                     self.buffer.append(byte)
                     if len(self.buffer)>=MAX_LINE:self.buffer=bytearray();self.discard=True
+            self.changed.notify_all()
 
-    def read(self,after):
+    def _prune_connections(self):
+        now=self.clock()
+        self.connections={key:at for key,at in self.connections.items() if now-at<CONNECTION_IDLE_S}
+
+    def _connection(self,connection):
+        if connection is None:return # Legacy local host helpers use the shared token.
+        self._prune_connections()
+        if connection not in self.connections:raise ValueError('local serial connection closed or expired')
+        self.connections[connection]=self.clock()
+
+    def open_connection(self):
         with self.lock:
+            self._prune_connections()
+            if len(self.connections)>=MAX_CONNECTIONS:raise OSError('too many local serial connections')
+            connection=secrets.token_hex(16);self.connections[connection]=self.clock()
+            return connection
+
+    def read(self,after,wait_ms=0,connection=None):
+        if not 0<=wait_ms<=100:raise ValueError('invalid local read wait')
+        with self.changed:
+            self._connection(connection)
+            if not self.running:raise OSError('local serial connection unavailable')
+            if self.cursor<=after and self.running and wait_ms:
+                self.changed.wait(timeout=wait_ms/1000)
+            self._connection(connection)
+            if not self.running:raise OSError('local serial connection unavailable')
             if self.rows and after<self.rows[0][0]-1:return dict(cursor=self.cursor,lost=True,data='')
             data=b''.join(value for cursor,value in self.rows if cursor>after)
             return dict(cursor=self.cursor,lost=False,data=base64.b64encode(data).decode())
 
-    def write(self,data):
+    def write(self,data,connection=None,expires_at=None):
+        deadline=min(expires_at if expires_at is not None else float('inf'),self.clock()+WRITE_WAIT_S)
         if not isinstance(data,bytes) or len(data)>MAX_LINE or not data.startswith(PREFIX) or not data.endswith(b'\n') or b'\n' in data[:-1]:raise ValueError('one protocol line required')
         if any(byte<32 or byte>126 for byte in data[:-1]):raise ValueError('REPL control bytes forbidden')
         try:value=json.loads(data[len(PREFIX):])
@@ -56,21 +88,46 @@ class Bridge:
         if type(value['v']) is not int or not identity(value['session']) or not identity(value['gateway_session']) or type(value['seq']) is not int or not 0<=value['seq']<2147483647:raise ValueError('invalid request identity/sequence')
         if value['action']=='hello' and not identity(value['payload'].get('challenge')):raise ValueError('invalid gateway challenge')
         data=encode_usb(value)
-        with self.write_lock:
+        remaining=deadline-self.clock()
+        if remaining<=0 or not self.write_lock.acquire(timeout=remaining):raise OSError('local serial write queue expired')
+        try:
+            if self.clock()>=deadline:raise OSError('local serial write queue expired')
+            with self.lock:
+                self._connection(connection)
+                if not self.running:raise OSError('local serial connection unavailable')
             if self.serial.write(data)!=len(data):raise OSError('partial serial write; control lease will expire')
-            self.last_request=value
+            with self.lock:self.last_request=value;self.last_connection=connection
+        finally:self.write_lock.release()
 
-    def disconnect(self):
-        request=self.last_request
-        if request is not None:
-            stop=dict(request,seq=request['seq']+1,action='disarm',payload={})
-            try:self.write(encode_usb(stop))
-            except (ValueError,OSError):pass
+    def disconnect(self,connection=None):
+        # Revoke before waiting on serial: an older HTTP handler may still be
+        # queued behind a write when the browser cancels or closes its stream.
+        with self.changed:
+            if connection is not None:self.connections.pop(connection,None)
+            self.changed.notify_all()
+        if not self.write_lock.acquire(timeout=WRITE_WAIT_S):return
+        try:
+            with self.lock:
+                request=self.last_request
+                if connection is not None and connection!=self.last_connection:return
+            if request is not None:
+                stop=dict(request,seq=request['seq']+1,action='disarm',payload={})
+                data=encode_usb(stop)
+                try:
+                    if self.serial.write(data)==len(data):
+                        with self.lock:self.last_request=stop
+                except OSError:pass
+        finally:self.write_lock.release()
 
     def pump(self):
         while self.running:
-            try:data=self.serial.read(4096)
-            except Exception:self.running=False;break
+            try:
+                data=self.serial.read(1)
+                waiting=min(getattr(self.serial,'in_waiting',0),4095)
+                if data and waiting:data+=self.serial.read(waiting)
+            except Exception:
+                with self.changed:self.running=False;self.changed.notify_all()
+                break
             if data:self.ingest(data,int(time.monotonic()*1000))
 
 
@@ -160,12 +217,20 @@ def handler(bridge,token,port):
         def do_GET(self):
             if not self.authorized_origin():return self.reply(403,dict(error='origin rejected'))
             path=self.path.split('?',1)[0]
-            if path=='/bridge/session':return self.reply(200,dict(token=token,cursor=bridge.cursor))
+            if path=='/bridge/session':
+                try:connection=bridge.open_connection()
+                except OSError:return self.reply(503,dict(error='too many local serial connections'))
+                return self.reply(200,dict(token=token,cursor=bridge.cursor,connection=connection))
             if path=='/bridge/read':
                 if not secrets.compare_digest(self.headers.get('X-Bridge-Token',''),token):return self.reply(403,dict(error='local bridge token required'))
-                try:after=int(self.path.split('after=',1)[1])
-                except (ValueError,IndexError):return self.reply(400,dict(error='cursor required'))
-                return self.reply(200,bridge.read(after))
+                try:
+                    query=parse_qs(urlsplit(self.path).query)
+                    after=int(query['after'][0]);wait_ms=int(query.get('wait',['0'])[0])
+                    if after<0:raise ValueError()
+                    value=bridge.read(after,wait_ms,self.headers.get('X-Bridge-Connection'))
+                except (ValueError,KeyError):return self.reply(400,dict(error='invalid or closed local read'))
+                except OSError:return self.reply(503,dict(error='local serial connection unavailable'))
+                return self.reply(200,value)
             if path=='/api/state':return self.reply(200,local_state(bridge,int(time.monotonic()*1000),time.time()))
             names={'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),'/operator.js':('operator.js','text/javascript'),'/style.css':('style.css','text/css')}
             if path=='/bridge-client.js':return self.reply(200,(ROOT/'tools/bridge-client.js').read_bytes(),'text/javascript')
@@ -180,14 +245,16 @@ def handler(bridge,token,port):
                 body=body.replace(b'<script src="/operator.js"',b'<script src="/bridge-client.js" defer></script><script src="/operator.js"')
             return self.reply(200,body,mime)
         def do_POST(self):
+            expires_at=bridge.clock()+WRITE_WAIT_S
             if not self.authorized_origin() or not secrets.compare_digest(self.headers.get('X-Bridge-Token',''),token):return self.reply(403,dict(error='local bridge token/origin required'))
             if self.headers.get('Content-Type')!='application/json':return self.reply(400,dict(error='JSON required'))
             try:
                 size=int(self.headers.get('Content-Length','0'))
                 if not 0<size<4096:raise ValueError()
                 value=json.loads(self.rfile.read(size))
-                if self.path=='/bridge/write':bridge.write(base64.b64decode(value['data'],validate=True))
-                elif self.path=='/bridge/disconnect':bridge.disconnect()
+                connection=self.headers.get('X-Bridge-Connection')
+                if self.path=='/bridge/write':bridge.write(base64.b64decode(value['data'],validate=True),connection,expires_at)
+                elif self.path=='/bridge/disconnect':bridge.disconnect(connection)
                 else:return self.reply(404,dict(error='not found'))
             except (ValueError,KeyError,TypeError,OSError):return self.reply(400,dict(error='application serial request rejected'))
             self.reply(200,dict(ok=True))

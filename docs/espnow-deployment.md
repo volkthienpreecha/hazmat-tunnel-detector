@@ -135,6 +135,21 @@ to avoid duplicate publishers. Omit that option for a local-only run. Vercel is
 optional cloud monitoring/history; its existing publishing limits do not affect
 the local live view. Never send control commands via feeds.
 
+Readings update in place; the page does not reload. Unchanged values are left
+alone, local timestamps show the time only, and phone layouts use two columns.
+The USB bridge forwards available serial bytes immediately and uses bounded
+long polls for replies. Disconnect cancels pending browser requests and revokes
+that browser connection before queued commands can be forwarded. These changes
+do not extend USB/radio control leases or enable propulsion in bench mode.
+
+For the later external-power test, leave the gateway connected to the laptop.
+With rover power off, disconnect the rover USB before connecting the verified
+regulated 5V supply to its VBUS and common GND, unless USB/external-power
+isolation has been verified. Restore rover power and first check fresh gas
+telemetry and a rover DISARM acknowledgment. Motor controls remain unavailable
+in `bench`/`fan_test`; the installed mode and electrical acceptance still apply.
+The dashboard fan value reports the commanded output, not measured airflow.
+
 ## Electrical acceptance before a moving demo
 
 1. Verify exact motor rated voltage and each motor’s startup/stall current

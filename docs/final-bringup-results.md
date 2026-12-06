@@ -180,3 +180,42 @@ AO1/AO2 and the other across BO1/BO2. Check MQ-2 VCC, AO and the divider junctio
 (GPIO5); do not substitute DO. Resolve power/wiring before further motor pulses.
 Then repeat isolated tests, verify observed stop/polarity, calibration and loaded
 power behavior before normal dashboard driving or a ground demonstration.
+
+## Local dashboard response — December 5
+
+The apparent refresh was reproduced as repeated DOM updates: unchanged sensor
+text was rewritten22 times in100ms. Rendering now changes text only when needed,
+caches timestamps, limits local decimal precision and uses the responsive phone
+layout. The regression observes zero unchanged text mutations, one page
+navigation, and stable control position when a reading changes.
+
+The host bridge previously waited for a4096-byte serial read to time out even
+when a full frame was available. It now reads the first byte and drains available
+bytes. Bounded long polling replaces the browser's fixed30ms read delay.
+Cancellation aborts pending HTTP work and revokes the browser's queued writes;
+a stopped serial pump returns503 instead of an empty busy-poll loop. Existing
+firmware leases, watchdogs and actuator gates were not changed.
+
+Verification:224 Python tests,10 API/transport JavaScript tests, local/cloud
+desktop/mobile browser checks and the simulator browser suite passed. An isolated
+HTTP/fake-serial test checked correlated replies and rejection after disconnect;
+its timing is not hardware latency. Independent review's serial-failure finding
+was reproduced, repaired and approved on follow-up.
+
+The final live page established USB control through the external gateway, showed
+fresh ESP-NOW gas/temperature data, and twice displayed `Disarm accepted by rover`
+on separate requests. Connect/disconnect worked. Range readings were intermittent
+and correctly cleared when unavailable. The rover remained USB-powered,
+disarmed, in fan-test mode; no actuator ON commands or board firmware/config
+writes were performed. Battery-only operation and motor/fan physical tests were
+not part of this software check.
+
+A separate legacy Python radio helper received55 fresh states in12s but did not
+complete its handshake. A retrying helper received one correlated rover DISARM
+ACK before a USB challenge/session change ended the test. Those incomplete runs
+are retained in private artifacts; they do not establish a five-command pass or
+continuous-link reliability. The live browser checks above are separate evidence.
+
+The most recent physical fan report remains a failure to stop from GPIO9 LOW;
+only removing power stopped it. An OFF value is commanded state, not airflow.
+Keep that power/control fault separate from successful radio acknowledgments.

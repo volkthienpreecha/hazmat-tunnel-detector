@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 
 export async function runLocalStreamTests(browser) {
+  await runSteadyRenderingTest(browser);
   const page=await browser.newPage();
   const base=Date.parse('2026-12-04T12:00:00Z');
   const requests=[];const errors=[];let offset=0;let gas=176;let delay=false;let release;
@@ -46,4 +47,49 @@ export async function runLocalStreamTests(browser) {
     assert.equal(await page.locator('#usb-arm').isDisabled(),true);
     assert.deepEqual(errors,[]);
   }finally{await page.close()}
+}
+
+async function runSteadyRenderingTest(browser) {
+  const page=await browser.newPage({viewport:{width:390,height:850}});
+  let navigations=0;
+  page.on('framenavigated',frame=>{if(frame===page.mainFrame())navigations++;});
+  const base=Date.parse('2026-12-05T12:00:00Z');
+  let offset=0;let gas=176;
+  const iso=ms=>new Date(base+ms).toISOString();
+  await page.clock.install({time:new Date(base)});
+  await page.clock.pauseAt(new Date(base+1));
+  await page.addInitScript(()=>Object.defineProperty(navigator,'serial',{value:undefined}));
+  await page.route('http://fixture.test/**',async route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path==='/api/state')return route.fulfill({json:{mode:'local',checkedAt:iso(offset),freshnessMs:500,radio_connected:true,expiresAt:iso(offset+500),
+      feeds:Object.fromEntries([['gas-level',gas],['temperature',21.4],['obstacle-distance',37.8],['hazard-status','unavailable'],['fan-status','OFF']]
+        .map(([key,value])=>[key,{status:'fresh',value,sampledAt:iso(offset),expiresAt:iso(offset+500),quality:key==='gas-level'?'uncalibrated':null}]))}});
+    const name=path==='/'?'index.html':path.slice(1);
+    let body=await readFile('dist/'+name);
+    if(path==='/')body=Buffer.from(body.toString().replace('data-mode="cloud"','data-mode="local"'));
+    return route.fulfill({body,contentType:{'index.html':'text/html','app.js':'text/javascript','operator.js':'text/javascript','style.css':'text/css'}[name]});
+  });
+  try {
+    await page.goto('http://fixture.test/');
+    await page.waitForFunction(()=>document.querySelector('#gas-level strong').textContent==='176');
+    await page.evaluate(()=>{
+      window.readingMutations=[];
+      const observer=new MutationObserver(rows=>window.readingMutations.push(...rows.map(row=>row.target.parentElement?.id||row.target.nodeName)));
+      for(const node of document.querySelectorAll('#environment strong,#environment .sample,#link-label'))observer.observe(node,{childList:true,subtree:true,characterData:true});
+    });
+    await page.clock.runFor(100);
+    const quiet=await page.evaluate(()=>window.readingMutations.length);
+    assert.equal(quiet,0,'unchanged sensor values and timestamps must not be rewritten on every render tick');
+    const layout=await page.evaluate(()=>({columns:getComputedStyle(document.querySelector('#environment')).gridTemplateColumns.split(' ').length,top:document.querySelector('#operator').getBoundingClientRect().top,overflow:document.documentElement.scrollWidth>innerWidth}));
+    assert.equal(layout.columns,2,'local phone dashboard uses the responsive two-column reading layout');
+    assert.equal(layout.overflow,false);
+    offset=200;gas=65000;
+    await page.clock.runFor(110);
+    await page.waitForFunction(()=>document.querySelector('#gas-level strong').textContent==='65000');
+    assert.equal(await page.evaluate(()=>document.querySelector('#operator').getBoundingClientRect().top),layout.top,'changing a reading does not move the controls');
+    assert.equal(navigations,1,'telemetry updates do not navigate or reload the page');
+    await page.screenshot({path:'artifacts/local-dashboard-phone.png',fullPage:true});
+    await page.setViewportSize({width:1440,height:1000});
+    await page.screenshot({path:'artifacts/local-dashboard-desktop.png',fullPage:true});
+  } finally {await page.close();}
 }
