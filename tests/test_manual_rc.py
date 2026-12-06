@@ -124,6 +124,37 @@ class ManualRadioTests(unittest.TestCase):
         self.assertFalse(r.motion.armed)
         self.assertFalse(self.hardware.applied[-1][1])
 
+    def test_invalid_online_heartbeat_preserves_but_never_renews_valid_grant(self):
+        for mode in ('manual_rc','hazard_range_guarded'):
+            with self.subTest(mode=mode):
+                r,g=self.setup_nodes(motion_mode=mode)
+                self.command(1000,'hello');self.run_ticks(1000,1200)
+                self.command(1200,'arm');self.run_ticks(1200,1300)
+                self.assertTrue(r.motion.armed)
+                granted_at=r.operator_at
+                expired_permit=min(r.permits,key=r.permits.get)
+                self.assertGreaterEqual(1300-r.permits[expired_permit],250)
+                for now,permit in ((1300,2147483646),(1310,expired_permit)):
+                    g.peer.flush(now)
+                    seq=g.peer.send('heartbeat',dict(operator_online=True,permit=permit,probe=900))
+                    self.assertIsNotNone(seq)
+                    g.peer.flush(now);r.step(now)
+                    self.assertEqual(r.operator_at,granted_at)
+                    self.assertTrue(r.motion.armed)
+                r.step(granted_at+250)
+                self.assertFalse(r.motion.armed)
+
+    def test_offline_heartbeat_immediately_revokes_a_valid_grant(self):
+        r,g=self.start()
+        self.command(1200,'arm');self.run_ticks(1200,1300)
+        self.assertTrue(r.motion.armed)
+        g.peer.flush(1300)
+        seq=g.peer.send('heartbeat',dict(operator_online=False,permit=g.remote['permit'],probe=900))
+        self.assertIsNotNone(seq)
+        g.peer.flush(1300);r.step(1300)
+        self.assertIsNone(r.operator_at)
+        self.assertFalse(r.motion.armed)
+
 
 class ManualWireTests(unittest.TestCase):
     def test_new_mode_roundtrips_and_legacy_shapes_remain_guarded(self):

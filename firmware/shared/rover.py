@@ -146,8 +146,10 @@ class RoverNode:
             if changed:m.halt('peer restarted');self._stop_manual_fan();self.operator_at=None;self.drive_at=None;self.responses=[]
             if frame['kind']=='heartbeat':
                 data=frame['data'];self.probe=data['probe'];at=self._permit(data.get('permit'),now)
-                if data.get('operator_online') is True and at is not None:self.operator_at=at;m.heartbeat(now)
-                else:self.operator_at=None
+                if data.get('operator_online') is not True:self.operator_at=None
+                elif at is not None:self.operator_at=at;m.heartbeat(now)
+                # An unusable online permit cannot revoke an earlier valid
+                # grant. Its original issue time still expires after250ms.
             elif frame['kind'] in ('arm','drive','inspect','stop','disarm','reset','fan'):commands.append(frame)
         # Local safety samples are refreshed before any permission/reset decision.
         if self.last_sample is None or elapsed(now,self.last_sample)>=100:
