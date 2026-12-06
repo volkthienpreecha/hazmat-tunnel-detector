@@ -84,4 +84,22 @@ class LocalSnapshotTests(unittest.TestCase):
         empty=local_state(Bridge(Port()),1000,1700000000)
         self.assertTrue(all(feed['status']=='empty' for feed in empty['feeds'].values()))
 
+    def test_normal_hazard_cannot_outlive_the_environmental_measurements(self):
+        from tools.operator_bridge import local_state
+        bridge=self.bridge();bridge.latest['rover']['hazard']='normal'
+        bridge.latest['rover']['sensor_status']['gas']['age_ms']=300
+        first=local_state(bridge,1100,1700000000)
+        self.assertEqual(first['feeds']['hazard-status']['expiresAt'],first['feeds']['gas-level']['expiresAt'])
+        later=local_state(bridge,1200,1700000000.1)
+        self.assertEqual(later['feeds']['gas-level']['status'],'stale')
+        self.assertEqual(later['feeds']['hazard-status']['status'],'stale')
+        self.assertIsNone(later['feeds']['hazard-status']['value'])
+
+    def test_sensor_fault_remains_visible_when_measurement_is_missing(self):
+        from tools.operator_bridge import local_state
+        bridge=self.bridge();bridge.latest['rover'].update(hazard='fault',gas_raw=None)
+        value=local_state(bridge,1100,1700000000)
+        self.assertEqual(value['feeds']['hazard-status']['value'],'fault')
+        self.assertEqual(value['feeds']['hazard-status']['status'],'fresh')
+
 if __name__=='__main__':unittest.main()

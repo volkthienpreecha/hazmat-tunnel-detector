@@ -36,7 +36,7 @@ try {
     feeds['obstacle-distance']={status:'fresh',value:30.5,sampledAt:'2026-12-03T12:00:09Z'};
     checkedAt='2026-12-03T12:00:10Z';
     await page.clock.runFor(10000);
-    await page.locator('#hazard-status strong').getByText('normal',{exact:true}).waitFor();
+    await page.locator('#hazard-status strong').getByText('Normal',{exact:true}).waitFor();
     assert.match(await page.locator('#notice').innerText(),/partial/i);
     assert.equal(await page.locator('#temperature strong').innerText(),'23.5');
     assert.equal(await page.locator('#obstacle-distance strong').innerText(),'30.5');

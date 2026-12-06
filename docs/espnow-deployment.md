@@ -153,6 +153,35 @@ telemetry and a rover DISARM acknowledgment. Motor controls remain unavailable
 in `bench`/`fan_test`; the installed mode and electrical acceptance still apply.
 The dashboard fan value reports the commanded output, not measured airflow.
 
+## Environmental hazard readout
+
+The rover publishes its actual environmental classification even while
+propulsion is disabled. The dashboard uses Normal, Warning, Danger, Warming up
+and Sensor fault. Normal means the configured sensor thresholds have not
+triggered an alarm; it does not establish safe air or a calibrated concentration.
+The MQ-2 raw ADC/uncalibrated label stays visible.
+
+The selected rover profile uses temperature warning at35C and danger at40C;
+gas warning at30000 raw16-bit ADC and danger at45000. Gas warning uses the latest
+five sensor samples, while gas danger uses the instantaneous value. Either
+temperature or gas can trigger the alarm. Clearing requires temperature below
+33C and averaged gas below27000 continuously for three seconds. Legacy profiles
+without temperature settings retain35C/45C defaults. The RCWL-1601 obstacle
+guard remains below25cm.
+
+Publishing Normal does not bypass hardware confirmation, bench arming rejection,
+sensor readiness, emergency stop or control leases. Current fan-test mode still
+uses only explicit bounded fan commands; this readout change does not turn on
+actuators automatically. Stale environmental inputs clear the displayed
+classification; a current sensor-fault classification remains visible.
+
+MQ-2 can respond to alcohol and other vapours, so a response check does not
+identify a gas or establish ppm. Keep alcohol liquid off the heated sensor and
+leave motors off during vapour checks. Follow the sensor's conditioning and
+calibration requirements before interpreting concentrations.
+[MQ-2 response and calibration](https://wiki.seeedstudio.com/Grove-Gas_Sensor-MQ2/),
+[manufacturer specifications](https://www.winsen-sensor.com/sensors/combustible-sensor/mq2.html).
+
 ## Electrical acceptance before a moving demo
 
 1. Verify exact motor rated voltage and each motor’s startup/stall current

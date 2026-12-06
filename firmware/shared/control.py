@@ -1,4 +1,4 @@
-"""Pure, deterministic safety and mission logic. Thresholds are demo values."""
+"""Pure, deterministic safety and mission logic with configurable thresholds."""
 from .demo import timing_profile, timing_request
 
 PERIOD=1<<30
@@ -15,6 +15,13 @@ def gas_thresholds(config):
     if not number(warning,1,65534) or not number(danger,1,65534) or warning >= danger:
         raise ValueError('explicit gas thresholds must satisfy 0 < warning < danger < 65535')
     return warning, danger
+
+def temperature_thresholds(config):
+    warning=config.get('temperature_warning_c',35)
+    danger=config.get('temperature_danger_c',45)
+    if not number(warning,-40,125) or not number(danger,-40,125) or warning>=danger:
+        raise ValueError('temperature warning must be below danger within -40..125C')
+    return warning,danger
 
 def validate_mission(allow_retreat,inspection_ms,turnaround_ms):
     if type(allow_retreat) is not bool:raise ValueError('allow_clear_path_retreat must be boolean')

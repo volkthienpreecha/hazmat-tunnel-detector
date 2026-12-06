@@ -104,12 +104,12 @@ class Sensors:
     def safe(self):pass
 
 class NodeTests(unittest.TestCase):
-    def setup_nodes(self):
+    def setup_nodes(self,**settings):
         from firmware.shared.rover import RoverNode
         from firmware.shared.operator import OperatorGateway
         a,b=Medium(b'\x02aaaaa'),Medium(b'\x02bbbbb');a.other=b;b.other=a
         rp=RadioPeer(a,b.mac,KEY,b'rover123');gp=RadioPeer(b,a.mac,KEY,b'gateway1')
-        c=rover_config();c['rover_mode']='production'
+        c=rover_config();c['rover_mode']='production';c.update(settings)
         self.hardware=Sensors();r=RoverNode(c,self.hardware,rp)
         usb=USBSession('b'*16,lambda:'challenge1');g=OperatorGateway(gp,usb)
         self.r,self.g,self.usb,self.seq=r,g,usb,0
@@ -133,6 +133,20 @@ class NodeTests(unittest.TestCase):
         self.command(1300,'drive',dict(throttle=.2,steering=0));self.run_ticks(1300,1400);self.assertEqual(r.motion.throttle,.2)
         self.hardware.distance=10;self.run_ticks(1400,1500);self.assertEqual(r.motion.throttle,0);self.assertFalse(r.motion.armed)
         self.command(1500,'fan',{'on':False});self.hardware.gas=50000;self.run_ticks(1500,1700)
+        self.assertTrue(self.hardware.applied[-1][1])
+
+    def test_configured_40c_danger_stops_drive_and_reaches_gateway(self):
+        r,g=self.setup_nodes(temperature_warning_c=35,temperature_danger_c=40)
+        self.command(1000,'hello');self.run_ticks(1000,1200)
+        self.command(1200,'arm');self.run_ticks(1200,1300)
+        self.command(1300,'drive',dict(throttle=.2,steering=0));self.run_ticks(1300,1400)
+        self.assertEqual(r.motion.throttle,.2)
+        read=self.hardware.read
+        self.hardware.read=lambda:dict(read(),temperature_c=40)
+        self.run_ticks(1400,1600)
+        self.assertEqual(r.state(1590)['hazard'],'danger')
+        self.assertEqual(g.state(1590)['rover']['hazard'],'danger')
+        self.assertFalse(r.motion.armed);self.assertEqual(r.motion.throttle,0)
         self.assertTrue(self.hardware.applied[-1][1])
 
     def test_usb_or_radio_loss_and_estop_do_not_resume(self):

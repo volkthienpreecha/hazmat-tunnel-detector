@@ -6,7 +6,7 @@ const link = document.querySelector('#link-label');
 const dot = document.querySelector('#link-dot');
 const notice = document.querySelector('#notice');
 const labels = {fresh:'Sampled',stale:'Stale sample',empty:'No samples received',invalid:'Invalid sample',error:'Feed unavailable'};
-const values = {NOT_INSTALLED:'Not installed',OUTPUT_DISABLED:'Output disabled',unavailable:'Unavailable'};
+const values = {NOT_INSTALLED:'Not installed',OUTPUT_DISABLED:'Output disabled',unavailable:'Unavailable',normal:'Normal',warning:'Warning',danger:'Danger',fault:'Sensor fault',warming:'Warming up'};
 const timeFormat = new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',second:'2-digit'});
 const decimals = new Intl.NumberFormat(undefined,{useGrouping:false,maximumFractionDigits:2});
 const setText = (node,value) => {value=String(value);if(node.textContent!==value)node.textContent=value;};
@@ -33,7 +33,8 @@ function render() {
     const severity = current && card.id === 'hazard-status' ? feed.value : '';
     if(card.dataset.severity!==severity)card.dataset.severity=severity;
     const label = unavailable ? 'Connection unavailable' : local && status === 'fresh' ? 'Live' : labels[status] || 'Waiting for samples';
-    const quality = local && feed?.quality === 'uncalibrated' ? ' · uncalibrated' : '';
+    const quality = local && card.id==='hazard-status' && snapshot?.feeds['gas-level']?.quality==='uncalibrated' ? ' · Gas uncalibrated'
+      : local && feed?.quality === 'uncalibrated' ? ' · uncalibrated' : '';
     const second = Number.isFinite(when) ? Math.floor(when/1000) : null;
     if(view.second!==second){
       view.second=second;

@@ -1,7 +1,7 @@
 """Combined rover: inert sensor bench, explicit fan-only test, or gated production."""
 from .actuators import MotorBank,ServoOutput,FanOutput,validate_motors,validate_servo
 from .boards import validate_pins,validate_display
-from .control import Motion,Hazard,elapsed,number,gas_thresholds,safety_limits
+from .control import Motion,Hazard,elapsed,number,gas_thresholds,temperature_thresholds,safety_limits
 from .demo import timing_profile
 from .diagnostics import HazardSensors
 from .radio import radio_options
@@ -18,7 +18,7 @@ def validate_rover(c):
         raise ValueError('verify rover sensors5/6/9/11/12, motorA16/17/18, motorB8/14/15, servo37')
     if c.get('motor_driver')!='TB6612FNG' or c.get('motor_layout')!='dual_channel' or c.get('motor_standby_mode')!='hardwired_high':
         raise ValueError('combined rover requires dual-channel TB6612 with STBY tied to3.3V')
-    validate_motors(c);validate_servo(c);timing_profile(c.get('demo_timing'));safety_limits(c.get('safety'))
+    validate_motors(c);validate_servo(c);timing_profile(c.get('demo_timing'));safety_limits(c.get('safety'));temperature_thresholds(c)
     if c.get('motor_reversal_dead_ms',100)<100:raise ValueError('rover requires at least100ms motor reversal delay')
     if c.get('temperature_model')!='DS18B20' or c.get('ultrasonic_model')!='RCWL-1601' or c.get('ultrasonic_location')!='hazard':
         raise ValueError('select existing onboard temperature and distance wiring')
@@ -86,8 +86,9 @@ class RoverNode:
         self.c,self.hardware,self.peer=c,hardware,peer;self.bench=hardware.bench;self.fan_test=c.get('rover_mode')=='fan_test'
         self.motion=Motion(c.get('allow_clear_path_retreat',False),c.get('inspection_ms',5000),c.get('turnaround_ms',500),
                            c.get('safety'),'hazard_range_guarded',c.get('demo_timing'))
-        warning,danger=(30000,45000) if self.bench else gas_thresholds(c)
-        self.hazard=Hazard(0 if self.bench else c.get('gas_warmup_ms',60000),warning,danger)
+        warning,danger=(30000,45000) if self.bench and c.get('gas_warning_raw') is None and c.get('gas_danger_raw') is None else gas_thresholds(c)
+        temp_warning,temp_danger=temperature_thresholds(c)
+        self.hazard=Hazard(0 if self.bench else c.get('gas_warmup_ms',60000),warning,danger,temp_warning,temp_danger)
         self.local={};self.last_sample=None;self.last_send=None;self.operator_at=None;self.drive_at=None
         self.permits={};self.next_permit=0;self.probe=0;self.responses=[];self.fan_override=False;self.fan_at=None
         self.channel=getattr(peer.transport,'channel',None)
@@ -113,7 +114,7 @@ class RoverNode:
             statuses[key]=dict(value)
             if type(value.get('age_ms')) is int and age is not None:statuses[key]['age_ms']=value['age_ms']+age
         if self.fan_test:statuses['fan']=dict(state='commanded_only',age_ms=None)
-        return dict(hazard='unavailable' if self.bench else self.hazard.level,temperature_c=local.get('temperature_c'),gas_raw=local.get('gas_raw'),
+        return dict(hazard=self.hazard.level,temperature_c=local.get('temperature_c'),gas_raw=local.get('gas_raw'),
                     gas_uv=local.get('gas_uv'),fan_installed=self.c.get('fan_installed',False),fan_requested=False if self.fan_test else self.hazard.fan,
                     fan_override=self.fan_override,fan=self.fan_override if self.fan_test else None if self.bench else self.hazard.fan or self.fan_override,
                     sensor_status=statuses,sensors=dict(distance_cm=local.get('distance_cm') if valid else None,distance_valid=valid,distance_age_ms=distance_age),

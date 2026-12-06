@@ -184,6 +184,14 @@ def local_state(bridge,now,wall_now):
         out[key]=dict(status=state,value=reading if state=='fresh' else None,
                       sampledAt=iso(checked_ms-source) if source is not None else None,
                       expiresAt=iso(checked_ms+max(0,left)),quality=status.get('state') if isinstance(status,dict) else None)
+    hazard=out['hazard-status']
+    if hazard['status']=='fresh' and hazard['value'] in ('normal','warning','danger'):
+        environmental=[out['gas-level'],out['temperature']]
+        missing=next((feed for feed in environmental if feed['status']!='fresh'),None)
+        if missing is not None:
+            hazard.update(status=missing['status'],value=None,expiresAt=iso(checked_ms))
+        else:
+            hazard['expiresAt']=min(hazard['expiresAt'],*(feed['expiresAt'] for feed in environmental))
     return dict(mode='local',checkedAt=iso(checked_ms),freshnessMs=500,radio_connected=bool(live),
                 expiresAt=iso(checked_ms+max(0,link_left)),feeds=out)
 

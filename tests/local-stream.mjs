@@ -54,7 +54,7 @@ async function runSteadyRenderingTest(browser) {
   let navigations=0;
   page.on('framenavigated',frame=>{if(frame===page.mainFrame())navigations++;});
   const base=Date.parse('2026-12-05T12:00:00Z');
-  let offset=0;let gas=176;
+  let offset=0;let gas=176;let hazard='normal';
   const iso=ms=>new Date(base+ms).toISOString();
   await page.clock.install({time:new Date(base)});
   await page.clock.pauseAt(new Date(base+1));
@@ -62,7 +62,7 @@ async function runSteadyRenderingTest(browser) {
   await page.route('http://fixture.test/**',async route=>{
     const path=new URL(route.request().url()).pathname;
     if(path==='/api/state')return route.fulfill({json:{mode:'local',checkedAt:iso(offset),freshnessMs:500,radio_connected:true,expiresAt:iso(offset+500),
-      feeds:Object.fromEntries([['gas-level',gas],['temperature',21.4],['obstacle-distance',37.8],['hazard-status','unavailable'],['fan-status','OFF']]
+      feeds:Object.fromEntries([['gas-level',gas],['temperature',21.4],['obstacle-distance',37.8],['hazard-status',hazard],['fan-status','OFF']]
         .map(([key,value])=>[key,{status:'fresh',value,sampledAt:iso(offset),expiresAt:iso(offset+500),quality:key==='gas-level'?'uncalibrated':null}]))}});
     const name=path==='/'?'index.html':path.slice(1);
     let body=await readFile('dist/'+name);
@@ -72,6 +72,8 @@ async function runSteadyRenderingTest(browser) {
   try {
     await page.goto('http://fixture.test/');
     await page.waitForFunction(()=>document.querySelector('#gas-level strong').textContent==='176');
+    assert.equal(await page.locator('#hazard-status strong').innerText(),'Normal');
+    assert.match(await page.locator('#hazard-status .sample').innerText(),/Gas uncalibrated/);
     await page.evaluate(()=>{
       window.readingMutations=[];
       const observer=new MutationObserver(rows=>window.readingMutations.push(...rows.map(row=>row.target.parentElement?.id||row.target.nodeName)));
@@ -83,9 +85,11 @@ async function runSteadyRenderingTest(browser) {
     const layout=await page.evaluate(()=>({columns:getComputedStyle(document.querySelector('#environment')).gridTemplateColumns.split(' ').length,top:document.querySelector('#operator').getBoundingClientRect().top,overflow:document.documentElement.scrollWidth>innerWidth}));
     assert.equal(layout.columns,2,'local phone dashboard uses the responsive two-column reading layout');
     assert.equal(layout.overflow,false);
-    offset=200;gas=65000;
+    offset=200;gas=65000;hazard='danger';
     await page.clock.runFor(110);
     await page.waitForFunction(()=>document.querySelector('#gas-level strong').textContent==='65000');
+    assert.equal(await page.locator('#hazard-status strong').innerText(),'Danger');
+    assert.equal(await page.locator('#hazard-status').getAttribute('data-severity'),'danger');
     assert.equal(await page.evaluate(()=>document.querySelector('#operator').getBoundingClientRect().top),layout.top,'changing a reading does not move the controls');
     assert.equal(navigations,1,'telemetry updates do not navigate or reload the page');
     await page.screenshot({path:'artifacts/local-dashboard-phone.png',fullPage:true});

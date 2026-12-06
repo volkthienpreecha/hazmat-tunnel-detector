@@ -239,3 +239,33 @@ packaging cases; focused review approved the remap.
 No steering waveform or movement was commanded during this change. Moving the
 signal lead with power off and physically verifying GPIO37 remain pending.
 The change does not establish that GPIO35 is damaged or resolve the servo fault.
+
+## Live environmental classification — December 5
+
+The rover previously calculated a Hazard result but published `unavailable`
+whenever actuator hardware was disabled. It now publishes the calculated level
+independently of propulsion authority. The live page shows Normal, Warning,
+Danger, Warming up or Sensor fault, with the MQ-2 uncalibrated/raw ADC qualifier.
+No Safe label is inferred from temperature alone.
+
+The installed rover profile now explicitly selects temperature warning35C and
+danger40C, gas warning30000 and danger45000 raw16-bit ADC. Five-sample gas
+warning, instantaneous gas danger and the strict below33C/below27000 three-second
+clear rule remain. Legacy temperature defaults are unchanged at35C/45C. The
+RCWL-1601 below25cm obstacle guard and all motor authorization/stop paths remain.
+
+A fresh38-file hash-verified backup preceded replacement of `shared/control.py`,
+`shared/rover.py` and the private config. Staged/final hashes, config readback and
+an explicitly synthetic on-device40C classification check passed. Only the four
+chosen environmental thresholds changed in private config. Hardware/bench flags
+remain false, fan-test mode remains selected, and no actuator ON was commanded.
+The gateway firmware was not changed; the host bridge was restarted for improved
+hazard expiry. Normal/Warning/Danger cannot outlive either environmental input;
+current fault classifications remain visible.
+
+Boundary, gas averaging, invalid/missing data, hysteresis, bench gating and
+freshness regressions passed, along with API/transport and local/cloud browser
+checks. Independent review found no release-blocking issue. The actual page
+showed fresh ESP-NOW data around31.8C, gas1248 raw and Normal with Gas uncalibrated.
+That is live-path evidence; physical35C/40C/alcohol threshold crossings were not
+performed by the agent and no calibrated gas concentration is claimed.

@@ -5,7 +5,7 @@
 #environment :is(#hazard-status,#fan-status) strong {font-size:22px;letter-spacing:-.5px}
 #environment>div>span {min-height:3em}
 :is([data-mode="cloud"],[data-mode="local"]) .sample {margin-top:8px;min-height:3em;overflow-wrap:anywhere}
-:is([data-mode="cloud"],[data-mode="local"]) [data-severity="danger"] strong {color:var(--red)}
+:is([data-mode="cloud"],[data-mode="local"]) :is([data-severity="danger"],[data-severity="fault"]) strong {color:var(--red)}
 :is([data-mode="cloud"],[data-mode="local"]) [data-severity="warning"] strong {color:var(--amber)}
 @media(max-width:900px){
   :is([data-mode="cloud"],[data-mode="local"]) .readings {grid-template-columns:repeat(2,minmax(0,1fr));row-gap:24px}

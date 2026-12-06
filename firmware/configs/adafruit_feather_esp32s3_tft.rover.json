@@ -65,8 +65,10 @@
   "fan_active_high": true,
   "gas_adc_scale": 2,
   "gas_warmup_ms": null,
-  "gas_warning_raw": null,
-  "gas_danger_raw": null,
+  "gas_warning_raw": 30000,
+  "gas_danger_raw": 45000,
+  "temperature_warning_c": 35,
+  "temperature_danger_c": 40,
   "radio": {
     "peer_mac": "CHANGE-ME",
     "pmk": "CHANGE-ME",
