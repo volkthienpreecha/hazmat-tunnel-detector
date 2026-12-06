@@ -31,7 +31,9 @@ export async function runLocalStreamTests(browser) {
     assert.match(await page.locator('#gas-level .sample').innerText(),/uncalibrated/);
     assert.match(await page.locator('#notice').innerText(),/Live/);
     await page.clock.runFor(150);
-    assert.equal(await page.locator('#gas-level strong').innerText(),'—','stale cards expire between network polls');
+    assert.equal(await page.locator('#gas-level strong').innerText(),'176','stale cards retain their last reading between network polls');
+    assert.match(await page.locator('#gas-level .sample').innerText(),/Last reading · 0s ago · stale/);
+    assert.equal(await page.locator('#gas-level').getAttribute('data-freshness'),'stale');
     offset=200;gas=208;await page.clock.runFor(60);
     await page.waitForFunction(()=>document.querySelector('#gas-level strong').textContent==='208');
     assert.equal(requests.length,2,'local data refreshes after200ms');
@@ -40,11 +42,12 @@ export async function runLocalStreamTests(browser) {
     await page.clock.runFor(600);
     assert.equal(requests.length,3,'a slow request cannot start overlapping polls');
     release();delay=false;
-    await page.waitForFunction(()=>document.querySelector('#gas-level strong').textContent==='—');
-    assert.equal(await page.locator('#temperature strong').innerText(),'—','response transit time counts toward expiry');
+    await page.waitForFunction(()=>document.querySelector('#gas-level .sample').textContent.includes('stale'));
+    assert.equal(await page.locator('#gas-level strong').innerText(),'240','a later real sample may display as stale after response transit, without granting freshness');
+    assert.equal(await page.locator('#temperature strong').innerText(),'21.4','response transit expiry retains the previous reading');
+    assert.match(await page.locator('#temperature .sample').innerText(),/Last reading · 0s ago · stale/);
     await page.keyboard.press('ArrowUp');
     assert.ok(requests.every(([path,method])=>path==='/api/state'&&method==='GET'));
-    assert.equal(await page.locator('#usb-arm').isDisabled(),true);
     assert.deepEqual(errors,[]);
   }finally{await page.close()}
 }

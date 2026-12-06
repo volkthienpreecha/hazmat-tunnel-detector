@@ -3,6 +3,7 @@ import {mkdir, readFile, readdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {runSerialControlTests} from './serial-controls.mjs';
 import {runLocalStreamTests} from './local-stream.mjs';
+import {runLastReadingTests} from './last-readings.mjs';
 import {runTrendTests} from './trends.mjs';
 const assets = await readdir('dist').catch(()=>[]);
 assert.deepEqual(assets.sort(), ['app.js','index.html','operator.js','style.css'], 'hosted output includes only dashboard assets');
@@ -44,7 +45,9 @@ try {
     await page.screenshot({path:'output/playwright/cloud-partial-'+width+'.png',fullPage:true});
     await page.clock.runFor(4000);
     assert.match(await page.locator('#hazard-status').innerText(),/stale/i);
-    assert.equal(await page.locator('#hazard-status strong').innerText(),'—');
+    assert.equal(await page.locator('#hazard-status strong').innerText(),'Normal');
+    assert.match(await page.locator('#hazard-status .sample').innerText(),/Last reading · 3[12]s ago · stale/,'one-second timer may be one render tick behind elapsed wall time');
+    assert.equal(await page.locator('#hazard-status').getAttribute('data-freshness'),'stale');
     status=502;
     await page.clock.runFor(6500);
     await page.getByText('Cloud connection unavailable',{exact:true}).waitFor();
@@ -57,6 +60,7 @@ try {
     assert.deepEqual(errors,[]);
     await page.close();
   }
+  await runLastReadingTests(browser);
   await runLocalStreamTests(browser);
   await runSerialControlTests(browser);
   await runTrendTests(browser);

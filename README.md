@@ -43,9 +43,14 @@ python3 tools/operator_bridge.py IDENTIFIED_GATEWAY_PORT
 
 The bridge requires `pyserial`. Open [the local console](http://127.0.0.1:8765/).
 Sensor readings appear automatically without acquiring a control lease. Select
-**Connect USB gateway** to open the controls, set forward/sampling durations and,
-only after physical acceptance, arm/start. Opening the page never arms or moves.
-The installed build remains in bench mode, so Arm and Start stay disabled.
+**Connect USB gateway** to open the arrows/WASD controls. Click an arrow for a
+half-second action, or hold a direction key to run until release. The page waits
+for the rover's arm acknowledgment and fresh armed telemetry before moving.
+Every action finishes stopped with centred steering. Opening the
+page never arms or moves. Emergency stop stays latched until **Resume controls**
+is explicitly selected. Bench, stale-data and hazard lockouts remain enforced.
+Sensor cards retain the last actual reading with an age timer and a stale label
+when fresh data is unavailable; retained readings never authorize movement.
 MQ-2 currently publishes raw ADC readings and is uncalibrated.
 
 Vercel and Adafruit IO are optional monitoring/history paths. Omit
@@ -55,7 +60,7 @@ other serial owners such as Thonny before starting the bridge.
 
 ## Hosted monitoring
 
-The Vercel dashboard displays the latest gas, temperature, hazard and fan samples from Adafruit IO. It polls every ten seconds and shows each feed’s sample time. A reading expires after 30 seconds. Empty feeds show dashes until the Hazard board publishes.
+The Vercel dashboard displays the latest gas, temperature, hazard and fan samples from Adafruit IO. It polls every ten seconds and shows each reading's age. A reading becomes stale after 30 seconds; its last value remains visible with a stale label. Empty feeds show dashes until the Hazard board publishes.
 
 Set the server environment variables `ADAFRUIT_IO_USERNAME` and `ADAFRUIT_IO_KEY` in the Vercel project before deploying from the repository root. Mark the key sensitive. The checked-in Vercel configuration runs `npm run build:cloud`, serves the static assets in `dist/`, and routes `GET /api/state` to the server-side feed reader. Run `npm run test:cloud` after installing dependencies and Playwright Chromium to check the API and both browser layouts. Environmental monitoring uses Adafruit IO. Operator commands use local USB and ESP-NOW; they do not travel through Adafruit IO or the Vercel server.
 

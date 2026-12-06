@@ -166,8 +166,6 @@
   let resetAccepted = false;
   let held;
   let driveTimer;
-  let draft;
-  const demoStorage = 'hazmat-usb-demo-times-v1';
 
   const report = message => setText($('result'),message);
   const active = () => focused && !document.hidden;
@@ -193,6 +191,8 @@
   const demoPhases = {inspect:'Forward',turnaround:'Sampling',ventilate:'Ventilating',retreat:'Returning'};
   const demoActive = () => radioFresh() && motion()?.armed===true && Object.hasOwn(demoPhases,motion().phase);
   const pendingAction = action => [...pending.values()].some(record=>record.action===action);
+  const waitingForArm = () => !!held && !!arm && healthy() && !stopRequested && motion().latched===false &&
+    (!arm.accepted || !arm.observed);
 
   function driveReason() {
     if (portState!=='open') return 'Connect the USB gateway to use local controls.';
@@ -206,12 +206,11 @@
     if (!rangeReady()) return 'Driving requires a fresh, valid distance reading.';
     if (!['sensor_guarded','timed_demo','hazard_range_guarded'].includes(motion()?.motion_mode))
       return 'Driving is unavailable in the rover’s current control mode.';
-    if (stopRequested || motion().latched===true) return 'Emergency stop latched. Reset when clear, then arm again.';
+    if (stopRequested || motion().latched===true) return 'Stopped. Use Resume controls when clear.';
     if (state.rover.hazard!=='normal') return 'Driving blocked by hazard status: '+title(state.rover.hazard)+'.';
-    if (demoActive() || pendingAction('inspect')) return 'Inspection in progress. Manual driving is unavailable.';
-    if (arm && (!arm.accepted || !arm.observed)) return 'Waiting for rover arm confirmation and armed telemetry.';
-    if (driveReady()) return 'Ready · W/S drive; A/D steer in place. Release to stop and centre. Maximum '+Math.round(Math.min(.5,motion().manual_throttle_limit)*100)+'% throttle.';
-    if (canArm()) return 'Arm the rover, then hold WASD, arrow keys, or a direction button. Release to stop.';
+    if (demoActive()) return 'Inspection in progress. Manual driving is unavailable.';
+    if (arm && (!arm.accepted || !arm.observed)) return 'Preparing controls…';
+    if (driveReady() || canArm()) return 'Click an arrow for ½ second, or hold WASD. Release keys to stop.';
     return 'Waiting for the rover to disarm before granting new driving authority.';
   }
 
@@ -255,8 +254,8 @@
     if (action==='arm') arm = record;
     if (action==='reset') resetAccepted = false;
     const label = actionLabels[action] || fanLabel(payload);
-    report(label+' requested.');
-    const guards = {arm:armConditions,inspect:canInspect,reset:canReset,fan:canFan};
+    report(action==='arm' || action==='disarm' ? '' : label+' requested.');
+    const guards = {arm:armConditions,reset:canReset,fan:canFan};
     const dispatched = send(action,payload,seq=>{
       record.at = clock();
       pending.set(seq,record);
@@ -336,7 +335,6 @@
     if (gateway && next!==gateway) {
       retiredGateways = [...retiredGateways.slice(-3),gateway];
       stopRequested = false;
-      if (draft) draft.return_enabled = false;
     }
     connection.dropQueue();
     resetHandshake();
@@ -369,10 +367,9 @@
     state = item;
     stateAt = clock();
     if (linkChanged) {
-      const hadAuthority = arm || held || pendingAction('inspect');
+      const hadAuthority = arm || held;
       if (hadAuthority) void stop();
       else resetReady();
-      if (draft) draft.return_enabled = false;
     }
     if (state.usb_connected===false) {
       connection.dropQueue();
@@ -385,6 +382,7 @@
       stopRequested = false;
       resetAccepted = false;
     }
+    if (motion()?.armed===true && !arm && !pendingAction('disarm')) void stop();
     checkSafety();
   }
 
@@ -402,7 +400,7 @@
             if (active() && authenticated && portState==='open') void send('heartbeat');
           },renewMs);
         }
-        report('USB session established. Waiting for rover telemetry.');
+        report('');
       } else if (item.stage==='rejected' || !item.accepted) {
         report('USB handshake rejected.'+ackReason(item));
       }
@@ -413,7 +411,7 @@
     const {action,payload} = record;
     const label = actionLabels[action] || fanLabel(payload);
     if (item.stage==='queued' && item.accepted) {
-      report(label+' queued by gateway. Waiting for the rover.');
+      report(action==='arm' || action==='disarm' ? '' : label+' queued by gateway. Waiting for the rover.');
       return;
     }
     pending.delete(item.request_seq);
@@ -423,7 +421,7 @@
         arm.observed ||= motion().armed===true;
       }
       if (action==='reset') resetAccepted = true;
-      report(label+' accepted by rover.');
+      report(action==='arm' || action==='disarm' ? '' : label+' accepted by rover.');
     } else {
       if (arm===record) arm = undefined;
       report(label+' rejected.'+ackReason(item));
@@ -474,6 +472,7 @@
   }
 
   function checkSafety() {
+    if (held?.until!==undefined && clock()>=held.until) { release(); return; }
     const telemetryArmed = motion()?.armed===true;
     const lostAuthority = arm && (!healthyLink() || (arm.observed && !telemetryArmed) ||
       motion()?.latched===true || (!demoActive() && !healthy()) ||
@@ -482,7 +481,7 @@
       if (held || telemetryArmed || arm.accepted) void stop();
       else resetReady();
     }
-    if (held && !driveReady()) release();
+    if (held && !driveReady() && !waitingForArm()) release();
   }
 
   function pause() {
@@ -502,7 +501,9 @@
 
   function renew() {
     if (!held) return;
-    if (!driveReady()) { release(); return; }
+    if (!driveReady()) { if (!waitingForArm()) release(); return; }
+    if (held.pulseMs && held.until===undefined) held.until=clock()+held.pulseMs;
+    if (held.until!==undefined && clock()>=held.until) { release(); return; }
     const {direction} = held;
     const throttle = Math.min(.5,motion().manual_throttle_limit);
     void send('drive',{
@@ -511,25 +512,25 @@
     },undefined,false,()=>held?.direction===direction && driveReady());
   }
 
-  function hold(button, source) {
-    if (held || !driveReady() || pendingAction('inspect')) return;
-    held = {button,direction:button.dataset.direction,source};
+  function hold(button, source, pulseMs=0) {
+    if (held) return;
+    if (!driveReady() && !canArm()) { report(driveReason()); render(); return; }
+    held = {button,direction:button.dataset.direction,source,pulseMs};
     button.classList.add('active');
-    renew();
+    if (driveReady()) renew();
+    else void command('arm');
     driveTimer = setInterval(renew,renewMs);
     render();
   }
 
   for (const button of buttons) {
-    button.addEventListener('pointerdown',event=>{
+    button.addEventListener('click',event=>{
       if (event.button!==0 || button.disabled) return;
+      focused=document.hasFocus();
       event.preventDefault();
-      button.setPointerCapture(event.pointerId);
-      hold(button,event.pointerId);
+      if (held) release();
+      hold(button,'click',500);
     });
-    for (const eventName of ['pointerup','pointercancel','lostpointercapture']) {
-      button.addEventListener(eventName,event=>{ if (held?.source===event.pointerId) release(); });
-    }
   }
 
   const keys = {arrowup:'forward',w:'forward',arrowdown:'reverse',s:'reverse',arrowleft:'left',a:'left',arrowright:'right',d:'right'};
@@ -543,10 +544,10 @@
     if (event.altKey || event.ctrlKey || event.metaKey || event.target.closest?.('input,select,textarea,[contenteditable],[data-trend-chart]')) return;
     const key = event.key.toLowerCase();
     const direction = Object.hasOwn(keys,key) && keys[key];
-    if (direction && driveReady()) {
+    if (direction) {
       event.preventDefault();
       if (!event.repeat) hold(buttons.find(button=>button.dataset.direction===direction),key);
-    } else if (key==='enter' && buttons.includes(event.target) && driveReady()) {
+    } else if (key==='enter' && buttons.includes(event.target)) {
       event.preventDefault();
       if (!event.repeat) hold(event.target,key);
     }
@@ -566,16 +567,12 @@
       if (event.port===connection?.port || event.target===connection?.port) void disconnect('USB gateway unplugged.',true);
     });
   }
-  $('stop').addEventListener('click',()=>void stop('stop'));
-  $('disarm').addEventListener('click',()=>void stop());
-  $('arm').addEventListener('click',()=>{ if (canArm()) void command('arm'); });
-  $('reset').addEventListener('click',()=>{ if (canReset()) void command('reset'); });
+  $('stop').addEventListener('click',()=>{
+    if (stopRequested || motion()?.latched===true) { if (canReset()) void command('reset'); }
+    else void stop('stop');
+  });
   $('fan-on').addEventListener('click',()=>{ if (canFan()) void command('fan',{on:true}); });
   $('fan-auto').addEventListener('click',()=>{ if (canFan()) void command('fan',{on:false}); });
-  $('inspect').addEventListener('click',()=>{
-    const proposed = validDraft(timing());
-    if (canInspect() && proposed) void command('inspect',proposed);
-  });
 
   const armConditions = () => healthy() && !stopRequested && !pendingAction('disarm') &&
     motion().latched===false && motion().armed===false;
@@ -583,89 +580,6 @@
   const canReset = () => healthy() && motion().latched===true && !pendingAction('reset');
   const canFan = () => active() && radioFresh() && state.rover.fan_installed===true &&
     (state.bench===false || (fanTest() && motion()?.latched===false));
-  const canInspect = () => driveReady() && !held && motion().throttle===0 && !pendingAction('inspect');
-
-  function timing() {
-    const profile = motion()?.demo_timing;
-    if (!radioFresh() || !object(profile) || Object.keys(profile).length!==4 ||
-        !integer(profile.max_forward_ms,100,120000) || !integer(profile.max_dwell_ms,100,30000) ||
-        !integer(profile.forward_ms,100,profile.max_forward_ms) || !integer(profile.dwell_ms,100,profile.max_dwell_ms)) return null;
-    return profile;
-  }
-
-  function millis(value) {
-    if (!/^\d+(?:\.\d{1,3})?$/.test(value)) return null;
-    return Math.round(Number(value)*1000);
-  }
-
-  function validDraft(profile) {
-    if (!draft || !profile) return null;
-    const forward_ms = millis(draft.forward);
-    const dwell_ms = millis(draft.dwell);
-    if (!integer(forward_ms,100,profile.max_forward_ms) || !integer(dwell_ms,100,profile.max_dwell_ms) ||
-        (draft.return_enabled && motion().retreat_enabled!==true)) return null;
-    return {forward_ms,dwell_ms,return_enabled:draft.return_enabled};
-  }
-
-  for (const name of ['forward','dwell','return']) {
-    $(name).addEventListener('input',()=>{
-      if (!draft || $(name).disabled) return;
-      draft.forward = $('forward').value;
-      draft.dwell = $('dwell').value;
-      draft.return_enabled = $('return').checked;
-      const valid = validDraft(timing());
-      if (valid) {
-        try { localStorage.setItem(demoStorage,JSON.stringify({forward_ms:valid.forward_ms,dwell_ms:valid.dwell_ms})); }
-        catch { /* Local storage is optional. */ }
-      }
-      render();
-    });
-  }
-
-  function renderDemo() {
-    const profile = timing();
-    if (profile && !draft) {
-      let saved;
-      try { saved = JSON.parse(localStorage.getItem(demoStorage)); } catch {}
-      const initial = (name,max) => integer(saved?.[name],100,max) ? saved[name] : profile[name];
-      draft = {forward:String(initial('forward_ms',profile.max_forward_ms)/1000),
-        dwell:String(initial('dwell_ms',profile.max_dwell_ms)/1000),return_enabled:false};
-    }
-    const returning = profile && motion().retreat_enabled===true;
-    if (draft && profile && !returning) draft.return_enabled = false;
-    const running = demoActive();
-    const run = running && motion().demo_run;
-    const accepted = object(run) && integer(run.forward_ms,100,120000) && integer(run.dwell_ms,100,30000) &&
-      typeof run.return_enabled==='boolean';
-    const value = accepted ? {forward:String(run.forward_ms/1000),dwell:String(run.dwell_ms/1000),return_enabled:run.return_enabled} : draft;
-    if ($('forward').value!==(value?.forward ?? '')) $('forward').value = value?.forward ?? '';
-    if ($('dwell').value!==(value?.dwell ?? '')) $('dwell').value = value?.dwell ?? '';
-    $('return').checked = value?.return_enabled===true;
-    if (profile) {
-      $('forward').max = String(profile.max_forward_ms/1000);
-      $('dwell').max = String(profile.max_dwell_ms/1000);
-    }
-    const locked = !profile || running || !!held || motion().throttle!==0 || pendingAction('inspect');
-    $('forward').disabled = locked;
-    $('dwell').disabled = locked;
-    $('return').disabled = locked || !returning;
-    const proposed = validDraft(profile);
-    $('inspect').disabled = !canInspect() || !proposed;
-    setText($('demo-limits'),profile
-      ? 'Board limits '+profile.max_forward_ms/1000+' s forward · '+profile.max_dwell_ms/1000+' s sampling. '+
-        (returning ? 'Keep the return path clear.' : 'Timed return is locked on the rover.')
-      : 'Waiting for fresh rover timing limits.');
-    if (running) {
-      const remaining = integer(motion().phase_remaining_ms,0,120000)
-        ? ' · '+(Math.max(0,motion().phase_remaining_ms-wirelessAge())/1000).toFixed(1)+' s left' : '';
-      setText($('demo-info'),demoPhases[motion().phase]+remaining+(accepted?' · Board settings active':''));
-    } else {
-      setText($('demo-info'),profile && !proposed ? 'Enter times within the board limits to start.'
-        : proposed ? (proposed.return_enabled ? 'The rover returns for up to the time spent driving forward.' : 'The rover finishes stopped after sampling.')
-          : 'Set the times before starting an inspection.');
-    }
-  }
-
   function render() {
     const open = portState==='open';
     const local = usbFresh();
@@ -684,20 +598,14 @@
     $('connect').disabled = !supported || portState==='opening' || portState==='closing';
     $('console').hidden = !open;
     $('stop').hidden = !open;
-    $('stop').disabled = !open || !gateway;
-    $('stop').toggleAttribute('data-latched',stopRequested || rover?.motion.latched===true);
-    setText($('radio'),radio ? 'Live · CH '+state.channel : local ? 'Waiting for fresh rover data' : '—');
-    $('radio').dataset.state = radio ? 'live' : '';
-    setText($('hazard'),title(rover?.hazard));
-    $('hazard').dataset.state = rover?.hazard ?? '';
-    setText($('distance'),radio && rangeReady() ? rover.sensors.distance_cm.toFixed(1)+' cm' : radio ? 'Unavailable' : '—');
-    setText($('motion'),rover ? rover.motion.latched ? 'Stop latched' :
-      rover.motion.armed ? 'Armed · '+title(rover.motion.phase) : 'Disarmed · '+title(rover.motion.phase) : '—');
-    $('motion').dataset.state = rover?.motion.latched ? 'danger' : '';
-    $('arm').disabled = !canArm();
-    $('disarm').disabled = !open || !authenticated;
-    $('reset').disabled = !canReset();
-    for (const button of buttons) button.disabled = !driveReady() || pendingAction('inspect');
+    const latched=stopRequested || rover?.motion.latched===true;
+    $('stop').disabled = !open || !gateway || (latched && !canReset());
+    $('stop').toggleAttribute('data-latched',latched);
+    setText($('stop-label'),latched?'Resume controls':'Emergency stop');
+    $('stop-shortcut').hidden=latched;
+    // Keep the pad clickable for focus and clear lockout feedback. hold() is
+    // authoritative: unavailable/stale/latched state never queues movement.
+    for (const button of buttons) button.disabled = !open;
     if ($('throttle-limit')) setText($('throttle-limit'),rover && number(rover.motion.manual_throttle_limit,.01,.5)
       ? Math.round(rover.motion.manual_throttle_limit*100)+'% throttle cap' : 'Waiting for rover speed limit');
     if ($('drive-reason')) setText($('drive-reason'),driveReason());
@@ -707,7 +615,6 @@
     setText($('fan-status'),!rover ? 'Waiting for local fan telemetry.' : fanTest() ?
       'Fan-only bench · Output '+(rover.fan?'on':'off')+'. Stops within 5 s or on link loss. Propulsion disabled.' :
       !rover.fan_installed ? 'Fan unavailable.' : typeof rover.fan!=='boolean' ? 'Fan output unavailable.' : rover.fan ? 'Fan output on.' : 'Fan output off.');
-    renderDemo();
   }
 
   setInterval(()=>{

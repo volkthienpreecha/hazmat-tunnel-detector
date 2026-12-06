@@ -15,9 +15,11 @@ let receivedAt;
 let responseAge = 0;
 let unavailable = false;
 let polling = false;
+let readingNow = 0;
 
 function render() {
   const estimatedNow = snapshot ? Date.parse(snapshot.checkedAt) + responseAge + performance.now() - receivedAt : 0;
+  readingNow = Math.max(readingNow,estimatedNow);
   const live = local && !unavailable && snapshot?.radio_connected === true && estimatedNow < Date.parse(snapshot.expiresAt);
   const states = readings.map(view => {
     const {card,value,sample} = view;
@@ -27,20 +29,29 @@ function render() {
     if (status === 'fresh' && (local
       ? !live || estimatedNow >= Date.parse(feed.expiresAt)
       : estimatedNow - when > snapshot.freshnessMs)) status = 'stale';
+    const validValue = card.id === 'hazard-status'
+      ? ['normal','warming','warning','danger','fault','unavailable'].includes(feed?.value)
+      : card.id === 'fan-status' ? ['ON','OFF','NOT_INSTALLED','OUTPUT_DISABLED'].includes(feed?.value)
+        : typeof feed?.value === 'number' && Number.isFinite(feed.value);
+    if(status === 'fresh' && (!validValue || !Number.isFinite(when) || when > Date.parse(snapshot.checkedAt)))status='invalid';
+    if(status === 'fresh' && view.last && when < view.last.when)status='stale';
     const current = !unavailable && status === 'fresh';
-    const display = current ? values[feed.value] ?? (local && typeof feed.value==='number' ? decimals.format(feed.value) : feed.value) : '—';
+    // This display-only cache never changes the snapshot consumed by trends or controls.
+    if(!unavailable && ['fresh','stale'].includes(status) && validValue && Number.isFinite(when) &&
+        when <= Date.parse(snapshot.checkedAt) && (!view.last || when >= view.last.when))
+      view.last={value:feed.value,when,quality:feed.quality,gasQuality:snapshot.feeds['gas-level']?.quality};
+    const last=view.last;
+    const display = last ? values[last.value] ?? (local && typeof last.value==='number' ? decimals.format(last.value) : last.value) : '—';
     setText(value,display);
+    const freshness=current?'fresh':last?'stale':status||'empty';
+    if(card.dataset.freshness!==freshness)card.dataset.freshness=freshness;
     const severity = current && card.id === 'hazard-status' ? feed.value : '';
     if(card.dataset.severity!==severity)card.dataset.severity=severity;
-    const label = unavailable ? 'Connection unavailable' : local && status === 'fresh' ? 'Live' : labels[status] || 'Waiting for samples';
-    const quality = local && card.id==='hazard-status' && snapshot?.feeds['gas-level']?.quality==='uncalibrated' ? ' · Gas uncalibrated'
-      : local && feed?.quality === 'uncalibrated' ? ' · uncalibrated' : '';
-    const second = Number.isFinite(when) ? Math.floor(when/1000) : null;
-    if(view.second!==second){
-      view.second=second;
-      view.time=second===null ? '' : local ? timeFormat.format(new Date(when)) : new Date(when).toLocaleString();
-    }
-    setText(sample,label+quality+(view.time ? ' · '+view.time : ''));
+    const label = last ? `${current?'Live':'Last reading'} · ${Math.max(0,Math.floor((readingNow-last.when)/1000))}s ago${current?'':' · stale'}`
+      : unavailable ? 'Connection unavailable' : labels[status] || 'Waiting for samples';
+    const quality = card.id==='hazard-status' && last?.gasQuality==='uncalibrated' ? ' · Gas uncalibrated'
+      : last?.quality === 'uncalibrated' ? ' · uncalibrated' : '';
+    setText(sample,label+quality);
     return status;
   });
   const all = state => states.every(s=>s===state);

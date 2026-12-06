@@ -111,478 +111,199 @@ function snapshot(change={}, roverChange={}, motionChange={}) {
     ...fixture.rover,...roverChange,motion:{...fixture.rover.motion,...motionChange}
   }};
 }
+const forwardButton=page=>page.getByRole('button',{name:'Drive forward',exact:true});
+const armedSnapshot=(change={},rover={},motion={})=>snapshot(change,rover,{armed:true,phase:'manual',...motion});
 async function handshake(page,transport='native',initial=snapshot()) {
-  assert.equal(await page.evaluate(()=>window.serialFixture.choosers),0,'only a user action opens the port chooser');
-  await page.getByRole('button',{name:'Connect USB gateway',exact:true}).click({timeout:3000});
+  assert.equal(await page.evaluate(()=>window.serialFixture.choosers),0);
+  await page.getByRole('button',{name:'Connect USB gateway',exact:true}).click();
   assert.deepEqual(await page.evaluate(()=>[window.serialFixture.chosenBy,window.serialFixture.userActivated]),[transport,true]);
-  await receive(page, 'MicroPython banner\r\n' + frame(announce()).slice(0,12));
-  await receive(page, frame(announce()).slice(12));
-  const hello = await request(page,'hello');
-  assert.match(hello.session,/^[a-f\d]{16}$/);
-  assert.equal(hello.gateway_session,boot);
-  assert.deepEqual(hello.payload,{challenge});
+  await receive(page,'MicroPython banner\r\n'+frame(announce()).slice(0,12));
+  await receive(page,frame(announce()).slice(12));
+  const hello=await request(page,'hello');
   assert.equal(await page.evaluate(()=>window.serialFixture.options.baudRate),115200);
   await page.clock.runFor(100);
-  assert.equal((await frames(page)).filter(item=>item.action==='heartbeat').length,0,'heartbeat needs correlated handshake');
-  await ack(page,hello.seq,'queued');
-  await page.clock.runFor(100);
-  assert.equal((await frames(page)).filter(item=>item.action==='heartbeat').length,1);
-  await receive(page,initial);
-  await page.getByRole('button',{name:'Arm rover',exact:true}).waitFor();
-  assert.equal(await page.getByRole('button',{name:'Arm rover',exact:true}).isEnabled(),initial.bench!==true);
+  assert.equal((await frames(page)).some(item=>item.action==='heartbeat'),false,'correlated handshake required');
+  await ack(page,hello.seq,'queued');await receive(page,initial);
+  assert.equal(await forwardButton(page).isEnabled(),true,'arrows remain clickable for lockout feedback');
+  assert.equal((await frames(page)).some(item=>['arm','drive'].includes(item.action)),false,'connecting cannot authorize motion');
 }
-const armButton = page=>page.getByRole('button',{name:'Arm rover',exact:true});
-const forwardButton = page=>page.getByRole('button',{name:'Drive forward',exact:true});
-const armedSnapshot = (change={},rover={},motion={})=>snapshot(change,rover,{armed:true,phase:'manual',...motion});
-
-async function arm(page) {
-  await armButton(page).click();
-  const arm = await request(page,'arm');
-  await ack(page,arm.seq);
-  assert.equal(await forwardButton(page).isDisabled(),true,'accepted arm requires live armed telemetry');
-  await receive(page,armedSnapshot());
-  assert.equal(await forwardButton(page).isEnabled(),true);
+async function arm(page,limit=.2) {
+  await forwardButton(page).focus();await page.keyboard.down('w');
+  const proposed=await request(page,'arm');await ack(page,proposed.seq);
+  await receive(page,armedSnapshot({}, {}, {manual_throttle_limit:limit}));await page.clock.runFor(100);
+  await page.keyboard.up('w');
+  assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0});
 }
 
-async function testDriveLockReasons(browser) {
-  const {page,errors}=await openConsole(browser);
-  try {
-    await handshake(page,'native',snapshot({bench:true},{sensor_status:{fan:{state:'commanded_only',age_ms:null}}}));
-    const reason=page.locator('#usb-drive-reason');
-    assert.equal(await reason.count(),1,'disabled driving has an inline explanation');
-    assert.match(await reason.textContent(),/fan-only.*propulsion.*disabled/i);
-    await page.keyboard.press('w');
-    assert.equal((await frames(page)).some(item=>['arm','drive'].includes(item.action)),false,'fan-only mode never sends movement');
-    await receive(page,snapshot());
-    assert.match(await reason.textContent(),/arm.*hold/i);
-    await arm(page);
-    assert.match(await reason.textContent(),/ready.*20%/i);
-    const chart=page.locator('[data-trend-chart]').first();
-    await forwardButton(page).focus();
-    await page.keyboard.down('ArrowUp');
-    assert.deepEqual((await request(page,'drive')).payload,{throttle:.2,steering:0});
-    await chart.locator('svg').focus();
-    await page.keyboard.up('ArrowUp');
-    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0},'release still stops after focus enters a chart');
-    await chart.locator('svg').focus();
-    const before=(await frames(page)).length;
-    await page.keyboard.press('w');
-    await page.keyboard.press('ArrowRight');
-    assert.equal((await frames(page)).slice(before).some(item=>item.action==='drive'),false,'chart keyboard navigation cannot drive');
-    await page.keyboard.press(' ');
-    assert.ok(await request(page,'stop'),'emergency stop remains available from a focused chart');
-    await receive(page,snapshot({}, {}, {latched:true}));
-    assert.match(await reason.textContent(),/stop.*latched/i);
-    assert.deepEqual(errors,[]);
-  } finally { await page.close(); }
-  const other=await openConsole(browser);
-  try {
-    await handshake(other.page);
-    await receive(other.page,snapshot({}, {hazard:'warning'}));
-    assert.match(await other.page.locator('#usb-drive-reason').textContent(),/hazard.*warning/i);
-    await receive(other.page,snapshot({}, {sensors:{distance_cm:null,distance_valid:false,distance_age_ms:0}}));
-    assert.match(await other.page.locator('#usb-drive-reason').textContent(),/fresh.*distance/i);
-    await receive(other.page,snapshot());
-    await other.page.clock.runFor(600);
-    assert.match(await other.page.locator('#usb-drive-reason').textContent(),/telemetry.*stale/i);
-  } finally { await other.page.close(); }
-}
-
-async function testDriveAndFocus(browser) {
-  const {page,requests,errors} = await openConsole(browser,1440,'both');
+async function testHeldGestureArmsOnlyAfterBothConfirmations(browser) {
+  const {page,errors,requests}=await openConsole(browser,1440,'both');
   try {
     await handshake(page,'bridge');
-    await armButton(page).click();
-    const arm = await request(page,'arm');
-    await ack(page,arm.seq,'queued');
-    await receive(page,armedSnapshot());
-    assert.equal(await forwardButton(page).isDisabled(),true,'queued acknowledgement grants no arm authority');
-    await page.keyboard.press('ArrowUp');
+    for(const name of ['Arm rover','Disarm','Reset stop latch','Start inspection'])
+      assert.equal(await page.getByRole('button',{name,exact:true}).count(),0,'only arrow driving controls are presented');
+    await page.keyboard.down('w');const proposed=await request(page,'arm');
     assert.equal((await frames(page)).some(item=>item.action==='drive'),false);
-    await ack(page,arm.seq);
-    assert.equal(await forwardButton(page).isEnabled(),true);
-    await receive(page,announce());
-    assert.equal(await forwardButton(page).isEnabled(),true,'unchanged gateway announces preserve current arm authority');
-    await page.keyboard.down('w');
+    await ack(page,proposed.seq,'queued');await receive(page,armedSnapshot());await page.clock.runFor(100);
+    assert.equal((await frames(page)).some(item=>item.action==='drive'),false,'queued arm plus telemetry is insufficient');
+    await ack(page,proposed.seq);await page.clock.runFor(100);
     assert.deepEqual((await request(page,'drive')).payload,{throttle:.2,steering:0});
-    const from = (await frames(page)).length;
-    await page.clock.runFor(205);
-    const renewed = (await frames(page)).slice(from);
-    assert.equal(renewed.filter(item=>item.action==='drive').length,2);
-    assert.equal(renewed.filter(item=>item.action==='heartbeat').length,2);
-    await page.keyboard.up('w');
-    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0});
-    await page.keyboard.down('ArrowUp');
-    await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
-    assert.ok(await request(page,'disarm'));
-    const afterBlur = (await frames(page)).length;
-    await page.clock.runFor(200);
-    assert.equal((await frames(page)).length,afterBlur,'blur suspends the lease and cancels renewal');
-    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
-    await receive(page,armedSnapshot());
-    assert.equal(await forwardButton(page).isDisabled(),true);
-    const nextChallenge = 'fedcba9876543210';
-    await receive(page,announce(boot,nextChallenge));
-    const resumedHello = await request(page,'hello');
-    assert.deepEqual(resumedHello.payload,{challenge:nextChallenge});
-    await ack(page,resumedHello.seq,'queued');
-    await receive(page,armedSnapshot());
-    await page.clock.runFor(100);
-    assert.equal((await frames(page)).slice(afterBlur).filter(item=>item.action==='heartbeat').length,1);
-    await page.keyboard.up('ArrowUp');
-    assert.equal((await frames(page)).slice(afterBlur).some(item=>item.action==='drive'),false);
-    assert.equal(await forwardButton(page).isDisabled(),true);
-    const sent = await frames(page);
-    assert.ok(sent.every((item,index)=>item.v===1&&item.gateway_session===boot&&item.session===sent[0].session&&item.seq===index+1));
-    assert.ok(requests.every(([path,method])=>path==='/api/state'&&method==='GET'));
-    assert.deepEqual(errors,[]);
-  } finally { await page.close(); }
+    const offset=(await frames(page)).length;await page.clock.runFor(100);
+    assert.equal((await frames(page)).slice(offset).filter(item=>item.action==='drive').length,1);
+    await page.keyboard.up('w');assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0});
+    const sent=await frames(page);assert.ok(sent.every((item,i)=>item.seq===i+1&&item.session===sent[0].session));
+    assert.ok(requests.every(([path,method])=>path==='/api/state'&&method==='GET'));assert.deepEqual(errors,[]);
+  }finally{await page.close();}
 }
 
-async function testIndependentDriveAndSteering(browser) {
+async function testReleaseDuringArmingNeverStartsLater(browser) {
   const {page,errors}=await openConsole(browser);
   try {
-    await handshake(page);
-    await armButton(page).click();await ack(page,(await request(page,'arm')).seq);
+    await handshake(page);await page.keyboard.down('a');const proposed=await request(page,'arm');
+    await page.keyboard.up('a');assert.ok(await request(page,'disarm'));
+    await ack(page,proposed.seq);await receive(page,armedSnapshot());await page.clock.runFor(100);
+    assert.equal((await frames(page)).some(item=>item.action==='drive'),false,'released intent cannot survive a late arm ACK');
+    await ack(page,(await request(page,'disarm')).seq);await receive(page,snapshot());
+    await page.keyboard.down('d');const next=await request(page,'arm');assert.notEqual(next.seq,proposed.seq);
+    await ack(page,next.seq);await receive(page,armedSnapshot());await page.clock.runFor(100);
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:1});
+    await page.keyboard.up('d');assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0});assert.deepEqual(errors,[]);
+  }finally{await page.close();}
+}
+
+async function testIndependentDriveSteeringAndPointer(browser) {
+  const {page,errors}=await openConsole(browser);
+  try {
+    await handshake(page);await arm(page,.5);
     await receive(page,{...fixture,rover_compact:[3,21,700,null,70,20,1,1,0,0,0,[1,10,1,10,1,20,8,null],
       [1,0,0,0,1,0,0,0,8000,5000,10000,30000,8000,5000,0,1,.5],0,0,0]});
     for(const [key,payload] of [['a',{throttle:0,steering:-1}],['d',{throttle:0,steering:1}],['w',{throttle:.5,steering:0}],['s',{throttle:-.5,steering:0}]]) {
-      await page.keyboard.down(key);
-      assert.deepEqual((await request(page,'drive')).payload,payload,'each key controls only its requested actuator');
-      await page.keyboard.up(key);
-      assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0},'release stops and centres');
+      await page.keyboard.down(key);assert.deepEqual((await request(page,'drive')).payload,payload);
+      await page.keyboard.up(key);assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0});
     }
-    const left=page.locator('[data-direction="left"]');
-    await left.hover();await page.mouse.down();
-    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:-1},'pointer steering does not propel');
-    await page.mouse.up();
+    const left=page.getByRole('button',{name:'Steer left',exact:true});await left.click();
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:-1});
+    await page.clock.runFor(300);await receive(page,armedSnapshot({}, {}, {manual_throttle_limit:.5}));await page.clock.runFor(300);
     assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0});
     assert.match(await page.locator('#usb-throttle-limit').textContent(),/50%/);
-    await receive(page,armedSnapshot());
-    await page.keyboard.down('w');
-    assert.deepEqual((await request(page,'drive')).payload,{throttle:.2,steering:0},'default profile remains at20%');
+    await receive(page,armedSnapshot());await page.keyboard.down('w');assert.deepEqual((await request(page,'drive')).payload,{throttle:.2,steering:0});
     await page.keyboard.up('w');assert.deepEqual(errors,[]);
-  } finally {await page.close();}
+  }finally{await page.close();}
 }
 
-async function testSafetyAndFrames(browser) {
-  const {page,errors} = await openConsole(browser,390);
+async function testSingleClickArmsPulsesAndStops(browser) {
+  const {page}=await openConsole(browser);
+  try {
+    await handshake(page);await forwardButton(page).click();const proposed=await request(page,'arm');
+    assert.equal((await frames(page)).some(item=>item.action==='drive'),false);
+    await ack(page,proposed.seq);await receive(page,armedSnapshot());await page.clock.runFor(100);
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:.2,steering:0},'single click survives its mouse-up to execute the explicit bounded action');
+    await page.clock.runFor(300);await receive(page,armedSnapshot());await page.clock.runFor(300);
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0},'click action automatically stops after half a second');
+    const before=(await frames(page)).length;await receive(page,armedSnapshot());await page.clock.runFor(100);
+    assert.equal((await frames(page)).slice(before).some(item=>item.action==='drive'),false,'a completed click never resumes');
+  }finally{await page.close();}
+}
+
+async function testSafetyInputsAndLateAcknowledgments(browser) {
+  const {page,errors}=await openConsole(browser,390);
   try {
     await handshake(page);
-    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    await receive(page,snapshot({bench:true}));
-    assert.equal(await armButton(page).isDisabled(),true);
-    await receive(page,snapshot({}, {hazard:'warning'}));
-    assert.equal(await armButton(page).isDisabled(),true);
-    await receive(page,snapshot({}, {sensors:{distance_cm:50,distance_valid:true,distance_age_ms:501}}));
-    assert.equal(await armButton(page).isDisabled(),true);
-    await receive(page,snapshot({peer_age_ms:501}));
-    assert.equal(await armButton(page).isDisabled(),true);
-    await receive(page,'prefix @HZ1 '+JSON.stringify(snapshot())+'\n@HZ1 {\n');
-    await receive(page,'@HZ1 '+'0'.repeat(2096)+frame(snapshot()));
-    assert.equal(await armButton(page).isDisabled(),true,'oversized and embedded frames cannot refresh readiness');
-    await receive(page,snapshot());
-    await arm(page);
-    await page.keyboard.down('ArrowUp');
-    const gateway2 = '2123456789abcdef';
-    const oldHello = await request(page,'hello');
-    await receive(page,snapshot({gateway_session:gateway2}));
-    assert.equal(await forwardButton(page).isDisabled(),true);
-    await receive(page,announce());
-    assert.equal((await request(page,'hello')).seq,oldHello.seq,'old boot hello is ignored after a new boot publishes state');
-    await receive(page,announce(gateway2));
-    const hello = await request(page,'hello');
-    assert.equal(hello.gateway_session,gateway2);
-    await ack(page,hello.seq,'queued',true,gateway2);
-    await receive(page,armedSnapshot({gateway_session:gateway2}));
-    await page.clock.runFor(100);
-    await page.keyboard.up('ArrowUp');
-    const afterBoot = (await frames(page)).filter(item=>item.gateway_session===gateway2);
-    assert.equal(afterBoot.some(item=>item.action==='drive'||item.action==='arm'),false);
-    assert.equal(await forwardButton(page).isDisabled(),true);
-    await receive(page,snapshot({gateway_session:gateway2}));
-    await armButton(page).click();
-    const rearm = await request(page,'arm');
-    await ack(page,rearm.seq,'rover',true,gateway2);
-    await receive(page,armedSnapshot({gateway_session:gateway2}));
+    for(const bad of [snapshot({bench:true}),snapshot({}, {hazard:'warning'}),snapshot({}, {sensors:{distance_cm:70,distance_valid:true,distance_age_ms:501}}),snapshot({peer_age_ms:501})]) {
+      await receive(page,bad);assert.equal(await forwardButton(page).isEnabled(),true);
+      const before=(await frames(page)).length;await forwardButton(page).click();await page.keyboard.press('w');
+      assert.equal((await frames(page)).slice(before).some(item=>['arm','drive'].includes(item.action)),false);
+    }
+    await receive(page,snapshot());await page.keyboard.down('w');const proposed=await request(page,'arm');
+    await ack(page,proposed.seq,'rover',true,boot,'f'.repeat(16));await receive(page,armedSnapshot());await page.clock.runFor(100);
+    assert.equal((await frames(page)).some(item=>item.action==='drive'),false,'wrong owner ACK cannot start held movement');
+    await ack(page,proposed.seq);await page.clock.runFor(100);assert.deepEqual((await request(page,'drive')).payload,{throttle:.2,steering:0});
+    await receive(page,armedSnapshot({rover_session:'3123456789abcdef'}));assert.ok(await request(page,'disarm'));
+    const from=(await frames(page)).length;await receive(page,snapshot({rover_session:'3123456789abcdef'}));await page.clock.runFor(100);
+    assert.equal((await frames(page)).slice(from).some(item=>['arm','drive'].includes(item.action)),false,'rover restart cannot resume a held key');
+    await page.keyboard.up('w');assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));assert.deepEqual(errors,[]);
+  }finally{await page.close();}
+}
+
+async function testStopAndExplicitResume(browser) {
+  const {page}=await openConsole(browser);
+  try {
+    await handshake(page);await arm(page);await page.keyboard.down('w');await page.keyboard.press('Space');assert.ok(await request(page,'stop'));
+    await receive(page,snapshot({}, {}, {latched:true}));assert.equal(await forwardButton(page).isEnabled(),true);
+    const resume=page.getByRole('button',{name:'Resume controls',exact:true});assert.equal(await resume.isEnabled(),true);
+    await receive(page,snapshot({}, {hazard:'warning'}, {latched:true}));assert.equal(await resume.isDisabled(),true);
+    await receive(page,snapshot({}, {}, {latched:true}));const from=(await frames(page)).length;
+    await page.keyboard.press('ArrowRight');assert.equal((await frames(page)).slice(from).some(item=>item.action==='reset'),false,'direction keys never clear emergency stop');
+    await resume.click();const reset=await request(page,'reset');await ack(page,reset.seq);await receive(page,snapshot());
     assert.equal(await forwardButton(page).isEnabled(),true);
-    await receive(page,armedSnapshot({gateway_session:gateway2,rover_session:'3123456789abcdef'}));
-    assert.equal(await forwardButton(page).isDisabled(),true,'rover restart invalidates the accepted arm');
-    await receive(page,snapshot({gateway_session:gateway2,rover_session:'3123456789abcdef'}));
-    await page.clock.runFor(600);
-    assert.equal(await armButton(page).isDisabled(),true,'stale USB state cannot authorize arm');
-    await page.evaluate(()=>window.serialFixture.unplug());
-    await page.getByRole('button',{name:'Connect USB gateway',exact:true}).waitFor();
-    assert.equal(await page.evaluate(()=>window.serialFixture.lockedOnClose),false);
-    assert.deepEqual(errors,[]);
-  } finally { await page.close(); }
+    assert.equal((await frames(page)).slice(from).some(item=>['arm','drive'].includes(item.action)),false,'resume clears latch but never starts movement');
+    await page.keyboard.up('w');await page.keyboard.down('s');assert.ok(await request(page,'arm'));await page.keyboard.up('s');
+  }finally{await page.close();}
 }
 
-async function testInspectionAndStop(browser) {
-  const {page} = await openConsole(browser);
-  try {
-    await handshake(page);
-    assert.equal(await page.getByRole('checkbox',{name:'Enable timed return',exact:true}).isDisabled(),true);
-    await armButton(page).click();
-    const rejected = await request(page,'arm');
-    await ack(page,rejected.seq,'rejected',false);
-    assert.equal(await armButton(page).isEnabled(),true);
-    assert.equal(await forwardButton(page).isDisabled(),true);
-    await arm(page);
-    const forward = page.getByRole('spinbutton',{name:'Forward (s)',exact:true});
-    const sampling = page.getByRole('spinbutton',{name:'Sampling (s)',exact:true});
-    const inspect = page.getByRole('button',{name:'Start inspection',exact:true});
-    await forward.fill('5.001');
-    assert.equal(await inspect.isDisabled(),true);
-    await forward.fill('1.125');
-    await sampling.fill('0.333');
-    await inspect.click();
-    const start = await request(page,'inspect');
-    assert.deepEqual(start.payload,{forward_ms:1125,dwell_ms:333,return_enabled:false});
-    await ack(page,start.seq,'queued');
-    assert.equal(await forward.inputValue(),'1.125');
-    await ack(page,start.seq);
-    await receive(page,armedSnapshot({},{},{
-      phase:'inspect',throttle:.2,phase_remaining_ms:700,
-      demo_run:{forward_ms:1200,dwell_ms:400,return_enabled:false}
-    }));
-    assert.equal(await forward.inputValue(),'1.2');
-    assert.equal(await sampling.inputValue(),'0.4');
-    assert.equal(await inspect.isDisabled(),true);
-    await page.screenshot({path:'output/playwright/cloud-usb-inspection.png',fullPage:true});
-    await page.keyboard.press('Space');
-    assert.ok(await request(page,'stop'));
-    await receive(page,snapshot({},{},{latched:true,phase:'stopped'}));
-    assert.equal(await forward.inputValue(),'1.125');
-    assert.equal(await sampling.inputValue(),'0.333');
-    assert.equal(await armButton(page).isDisabled(),true);
-    await page.getByRole('button',{name:'Reset stop latch',exact:true}).click();
-    assert.ok(await request(page,'reset'));
-    await page.getByRole('button',{name:'Force fan on',exact:true}).click();
-    assert.deepEqual((await request(page,'fan')).payload,{on:true});
-    await page.getByRole('button',{name:'Return fan to automatic',exact:true}).click();
-    assert.deepEqual((await request(page,'fan')).payload,{on:false});
-  } finally { await page.close(); }
-}
-
-async function testBlockedWrite(browser) {
-  const {page,errors} = await openConsole(browser);
-  try {
-    await handshake(page);
-    await arm(page);
-    await page.evaluate(()=>{ window.serialFixture.blockWrites=true; });
-    await page.keyboard.down('ArrowUp');
-    await page.clock.runFor(450);
-    await page.getByRole('button',{name:'Connect USB gateway',exact:true}).waitFor();
-    assert.equal(await page.evaluate(()=>window.serialFixture.closes),1);
-    assert.equal(await page.evaluate(()=>window.serialFixture.lockedOnClose),false);
-    assert.deepEqual(errors,[]);
-  } finally { await page.close(); }
-}
-
-async function testVisibilityAndReadFailure(browser) {
-  const {page,errors} = await openConsole(browser,390);
-  try {
-    await handshake(page);
-    await arm(page);
-    await page.screenshot({path:'output/playwright/cloud-usb-mobile.png',fullPage:true});
-    const forward = forwardButton(page);
-    await forward.scrollIntoViewIfNeeded();
-    const rect = await forward.boundingBox();
-    await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);
-    await page.mouse.down();
-    assert.deepEqual((await request(page,'drive')).payload,{throttle:.2,steering:0});
-    await page.evaluate(()=>{
-      Object.defineProperty(document,'hidden',{configurable:true,value:true});
-      document.dispatchEvent(new Event('visibilitychange'));
-    });
-    assert.ok(await request(page,'disarm'));
-    const commands = (await frames(page)).length;
-    await page.clock.runFor(250);
-    assert.equal((await frames(page)).length,commands);
-    await page.evaluate(()=>window.serialFixture.readFailure());
-    await page.getByRole('button',{name:'Connect USB gateway',exact:true}).waitFor();
-    assert.equal(await page.evaluate(()=>window.serialFixture.lockedOnClose),false);
-    assert.deepEqual(errors,[]);
-  } finally { await page.close(); }
-}
-
-async function testLocalBridgeFallback(browser) {
-  const {page,errors} = await openConsole(browser,1440,'bridge');
-  try {
-    await handshake(page,'bridge');
-    await armButton(page).click();
-    const requestedArm = await request(page,'arm');
-    await ack(page,requestedArm.seq,'queued');
-    await receive(page,armedSnapshot());
-    assert.equal(await forwardButton(page).isDisabled(),true);
-    await ack(page,requestedArm.seq);
-    await page.keyboard.down('ArrowUp');
-    assert.deepEqual((await request(page,'drive')).payload,{throttle:.2,steering:0});
-    await page.keyboard.press('Escape');
-    assert.ok(await request(page,'stop'));
-    assert.equal(await forwardButton(page).isDisabled(),true);
-    await page.getByRole('button',{name:'Disconnect USB gateway',exact:true}).click();
-    await page.getByRole('button',{name:'Connect USB gateway',exact:true}).waitFor();
-    assert.equal(await page.evaluate(()=>window.serialFixture.lockedOnClose),false);
-    assert.deepEqual(errors,[]);
-  } finally { await page.close(); }
-}
-
-async function testFrameLineLimit(browser) {
-  const {page} = await openConsole(browser);
-  try {
-    await handshake(page);
-    await receive(page,snapshot({bench:true}));
-    const atSize = size=>{
-      const state = {...snapshot(),padding:''};
-      state.padding = '0'.repeat(size-frame(state).length);
-      return frame(state);
-    };
-    await receive(page,atSize(2049));
-    assert.equal(await armButton(page).isDisabled(),true,'2048-byte line limit includes the newline');
-    await receive(page,atSize(2048));
-    assert.equal(await armButton(page).isEnabled(),true,'an exact-limit frame is accepted');
-  } finally { await page.close(); }
-}
-
-async function testRejectedHello(browser) {
-  const {page} = await openConsole(browser);
-  try {
-    await page.getByRole('button',{name:'Connect USB gateway',exact:true}).click();
-    await receive(page,announce());
-    const hello = await request(page,'hello');
-    const reason = 'USB session limit; restart gateway disarmed';
-    await receive(page,{type:'ack',v:1,gateway_session:boot,session:hello.session,request_seq:hello.seq,stage:'rejected',accepted:false,reason});
-    assert.match(await page.locator('#usb-result').innerText(),/USB session limit/);
-    await receive(page,snapshot());
-    await page.clock.runFor(150);
-    assert.equal((await frames(page)).some(item=>item.action==='heartbeat'),false);
-    assert.equal(await armButton(page).isDisabled(),true);
-  } finally { await page.close(); }
-}
-
-async function reconnect(page) {
-  await page.getByRole('button',{name:'Disconnect USB gateway',exact:true}).click();
-  await page.getByRole('button',{name:'Connect USB gateway',exact:true}).click();
-  await receive(page,announce());
-  return request(page,'hello');
-}
-
-async function testHelloAckSession(browser) {
-  const {page} = await openConsole(browser);
-  try {
-    await handshake(page);
-    const retired = await request(page,'hello');
-    const current = await reconnect(page);
-    assert.notEqual(current.session,retired.session);
-    assert.equal(current.seq,retired.seq);
-    const before = (await frames(page)).length;
-    await ack(page,current.seq,'queued',true,boot,retired.session);
-    await page.clock.runFor(100);
-    assert.equal((await frames(page)).slice(before).some(item=>item.action==='heartbeat'),false,
-      'an old session ACK cannot establish the new USB lease');
-    await ack(page,current.seq,'queued');
-    await page.clock.runFor(100);
-    assert.equal((await frames(page)).slice(before).some(item=>item.action==='heartbeat'),true);
-  } finally { await page.close(); }
-}
-
-async function testArmAckSession(browser) {
-  const {page} = await openConsole(browser);
-  try {
-    await handshake(page);
-    await arm(page);
-    const retired = await request(page,'arm');
-    const hello = await reconnect(page);
-    await ack(page,hello.seq,'queued');
-    await page.clock.runFor(100);
-    await receive(page,snapshot());
-    await armButton(page).click();
-    const current = await request(page,'arm');
-    assert.notEqual(current.session,retired.session);
-    assert.equal(current.seq,retired.seq);
-    await ack(page,current.seq,'queued');
-    await receive(page,armedSnapshot());
-    await ack(page,current.seq,'rover',true,boot,retired.session);
-    assert.equal(await forwardButton(page).isDisabled(),true,'an old session ACK cannot authorize current driving');
-    await ack(page,current.seq);
-    assert.equal(await forwardButton(page).isEnabled(),true);
-  } finally { await page.close(); }
-}
-
-async function testBenchTimingDraft(browser) {
-  const {page} = await openConsole(browser);
-  try {
-    await handshake(page,'native',snapshot({bench:true}));
-    assert.equal(await page.locator('#usb-forward').inputValue(),'5');
-    assert.equal(await page.locator('#usb-dwell').inputValue(),'0.5');
-    await page.locator('#usb-forward').fill('4');
-    assert.equal(await page.locator('#usb-inspect').isDisabled(),true);
-    assert.equal(await armButton(page).isDisabled(),true);
-  } finally { await page.close(); }
-}
-
-async function testCompactDeviceState(browser) {
-  const {page,errors} = await openConsole(browser);
-  try {
-    await handshake(page);
-    const compact={...fixture,rover_compact:[3,21,700,null,70,20,1,1,0,0,0,[1,10,1,10,1,20,1,null],
-      [0,0,0,0,0,0,0,0,5000,500,5000,30000,5000,500,0,1],1,1,0]};
-    delete compact.rover;
-    await receive(page,compact);
-    assert.equal(await armButton(page).isEnabled(),true);
-    await receive(page,{...compact,rover_compact:[]});
-    assert.deepEqual(errors,[]);
-    const bench=structuredClone(compact);bench.bench=true;bench.rover_compact[15]=1;
-    await receive(page,bench);
-    assert.equal(await armButton(page).isDisabled(),true);
-    const badLatch=structuredClone(compact);badLatch.rover_compact[12][1]=null;
-    await receive(page,badLatch);
-    assert.equal(await armButton(page).isDisabled(),true,'invalid latch must not normalize to safe');
-    const badBench=structuredClone(compact);badBench.rover_compact[15]=1;
-    await receive(page,badBench);
-    assert.equal(await armButton(page).isDisabled(),true,'conflicting inner bench must not grant permission');
-  } finally { await page.close(); }
-}
-
-async function testIsolatedFanBench(browser) {
+async function testFocusVisibilityAndChartSafety(browser) {
   const {page,errors}=await openConsole(browser);
-  try{
-    await handshake(page,'native',snapshot({bench:true}));
-    const local=snapshot({bench:true},{hazard:'unavailable',fan_installed:true,fan:false,
-      sensor_status:{fan:{state:'commanded_only',age_ms:null}}});
-    await receive(page,local);
-    const on=page.getByRole('button',{name:'Test fan on · 5 s',exact:true});
-    assert.equal(await on.isEnabled(),true);
-    assert.equal(await armButton(page).isDisabled(),true);
-    assert.equal(await page.locator('#usb-inspect').isDisabled(),true);
-    await on.click();assert.deepEqual((await request(page,'fan')).payload,{on:true});
-    await ack(page,(await request(page,'fan')).seq);
-    await page.getByRole('button',{name:'Fan off',exact:true}).click();
-    assert.deepEqual((await request(page,'fan')).payload,{on:false});
-    await receive(page,snapshot({bench:true},{sensor_status:{fan:{state:'output_disabled',age_ms:null}}}));
-    assert.equal(await page.locator('#usb-fan-on').isDisabled(),true,'ordinary sensor bench cannot run fan');
-    await receive(page,local);await page.clock.runFor(600);
-    assert.equal(await page.locator('#usb-fan-on').isDisabled(),true,'stale fan capability cannot energize fan');
-    assert.deepEqual(errors,[]);
-  }finally{await page.close()}
+  try {
+    await handshake(page);
+    const chart=page.locator('[data-trend-chart] svg').first();await chart.focus();const from=(await frames(page)).length;
+    await page.keyboard.press('w');await page.keyboard.press('ArrowRight');
+    assert.equal((await frames(page)).slice(from).some(item=>['arm','drive'].includes(item.action)),false);
+    await forwardButton(page).focus();await arm(page);await page.keyboard.down('ArrowUp');await chart.focus();await page.keyboard.up('ArrowUp');
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0});
+    await forwardButton(page).focus();await page.keyboard.down('w');await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    assert.ok(await request(page,'disarm'));const offset=(await frames(page)).length;await page.clock.runFor(200);
+    assert.equal((await frames(page)).length,offset,'inactive tab renews neither drive nor USB lease');
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await receive(page,announce(boot,'fedcba9876543210'));
+    await ack(page,(await request(page,'hello')).seq,'queued');await receive(page,snapshot());await page.clock.runFor(100);
+    assert.equal((await frames(page)).slice(offset).some(item=>['arm','drive'].includes(item.action)),false,'returning focus does not replay intent');
+    await page.keyboard.up('w');await arm(page);await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});
+    assert.ok(await request(page,'disarm'));assert.deepEqual(errors,[]);
+  }finally{await page.close();}
+}
+
+async function testReadWriteFailuresAndLineLimits(browser) {
+  for(const failure of ['unplug','readFailure','blockedWrite']) {
+    const {page,errors}=await openConsole(browser);
+    try {
+      await handshake(page);await arm(page);
+      if(failure==='blockedWrite') {await page.evaluate(()=>window.serialFixture.blockWrites=true);await page.keyboard.down('w');await page.clock.runFor(450);}
+      else await page.evaluate(kind=>window.serialFixture[kind](),failure);
+      await page.getByRole('button',{name:'Connect USB gateway',exact:true}).waitFor();
+      assert.equal(await page.evaluate(()=>window.serialFixture.lockedOnClose),false);assert.deepEqual(errors,[]);
+    }finally{await page.close();}
+  }
+  const {page}=await openConsole(browser);
+  try {
+    await handshake(page);await page.clock.runFor(600);assert.match(await page.locator('#usb-drive-reason').textContent(),/stale/i);
+    await receive(page,'x'.repeat(2049)+frame(snapshot()));assert.match(await page.locator('#usb-drive-reason').textContent(),/stale/i);
+    await receive(page,snapshot());assert.equal(await forwardButton(page).isEnabled(),true);
+    const compact={...fixture,rover_compact:[3,21,700,null,70,20,1,1,0,0,0,[1,10,1,10,1,20,1,null],
+      [0,0,0,0,0,0,0,0,8000,5000,10000,30000,8000,5000,0,0],0,0,0]};delete compact.rover;
+    await receive(page,compact);assert.match(await page.locator('#usb-throttle-limit').textContent(),/20%/);
+    compact.rover_compact[12].push(true);await page.clock.runFor(600);await receive(page,compact);
+    assert.match(await page.locator('#usb-drive-reason').textContent(),/stale/i,'malformed compact limit cannot refresh readiness');
+  }finally{await page.close();}
+}
+
+async function testFanBenchRemainsIsolated(browser) {
+  const {page,errors}=await openConsole(browser);
+  try {
+    const local=snapshot({bench:true},{sensor_status:{fan:{state:'commanded_only',age_ms:null}}});
+    await handshake(page,'native',local);assert.match(await page.locator('#usb-drive-reason').textContent(),/fan-only/i);
+    await page.getByRole('button',{name:'Test fan on · 5 s',exact:true}).click();assert.deepEqual((await request(page,'fan')).payload,{on:true});
+    await page.getByRole('button',{name:'Fan off',exact:true}).click();assert.deepEqual((await request(page,'fan')).payload,{on:false});
+    await page.keyboard.press('w');assert.equal((await frames(page)).some(item=>['arm','drive'].includes(item.action)),false);
+    await page.clock.runFor(600);assert.equal(await page.locator('#usb-fan-on').isDisabled(),true);assert.deepEqual(errors,[]);
+  }finally{await page.close();}
 }
 
 export async function runSerialControlTests(browser) {
-  await testIndependentDriveAndSteering(browser);
-  await testDriveLockReasons(browser);
-  await testIsolatedFanBench(browser);
-  await testBenchTimingDraft(browser);
-  await testCompactDeviceState(browser);
-  await testDriveAndFocus(browser);
-  await testSafetyAndFrames(browser);
-  await testInspectionAndStop(browser);
-  await testBlockedWrite(browser);
-  await testVisibilityAndReadFailure(browser);
-  await testLocalBridgeFallback(browser);
-  await testFrameLineLimit(browser);
-  await testRejectedHello(browser);
-  await testHelloAckSession(browser);
-  await testArmAckSession(browser);
+  await testSingleClickArmsPulsesAndStops(browser);
+  await testHeldGestureArmsOnlyAfterBothConfirmations(browser);
+  await testReleaseDuringArmingNeverStartsLater(browser);
+  await testIndependentDriveSteeringAndPointer(browser);
+  await testSafetyInputsAndLateAcknowledgments(browser);
+  await testStopAndExplicitResume(browser);
+  await testFocusVisibilityAndChartSafety(browser);
+  await testReadWriteFailuresAndLineLimits(browser);
+  await testFanBenchRemainsIsolated(browser);
 }

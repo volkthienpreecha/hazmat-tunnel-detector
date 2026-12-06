@@ -107,20 +107,21 @@ remain available for communication checks.
 
 For local control, open the localhost dashboard served by the serial bridge below,
 then click **Connect USB gateway**. The Vercel page remains optional for cloud
-monitoring or direct Web Serial use. Select the external gateway for Web Serial. The panel reports USB handshake, radio age, channel,
-rover state and acknowledgments. A queued USB reply is distinct from an accepted
-rover reply. Controls require fresh local measurements, safe hazard/range state,
-non-bench hardware, explicit arm and a rover acknowledgment.
+monitoring or direct Web Serial use. Select the external gateway for Web Serial.
+The manual view contains arrows/WASD, fan controls and one emergency-stop control.
+Click an arrow for an explicit half-second action, or hold a direction key to
+request continuous control until release. Arming is handled internally. A queued
+USB reply is distinct from a rover acknowledgment: movement begins only after
+the accepted rover arm reply and fresh armed telemetry. Click duration starts
+at the first permitted drive and finishes automatically at zero/centre. Releasing
+a direction key while arming cancels that intent and disarms; a late reply cannot
+start it. Connection, focus or peer recovery never replays either intent.
+The standalone Arm/Disarm/Reset buttons and timed-inspection panel were removed
+from this view. Existing firmware inspection timing remains unchanged. Keep the
+page focused and the USB gateway connected throughout.
 
-Set forward and stopped sampling durations before starting. Defaults are
-8 seconds forward and 5 seconds stopped; current limits are 10 seconds forward
-and 30 seconds sampling. Optional reverse requires the private
-`allow_clear_path_retreat` permission and a physically clear rear path. Return
-time equals actual elapsed forward time, not measured position. Gas/temperature,
-range, radio or operator faults can stop/disarm early. Starting again cannot
-extend an active run. Keep the page focused and USB connected throughout.
-
-WASD/arrows renew held manual commands at 100 ms; release commands zero throttle.
+WASD/arrows and active click actions renew commands at 100 ms; release or click
+expiry commands zero throttle and centred steering.
 The manual-drive panel explains the current lockout. Fan-only or stationary
 bench mode disables arming and movement even when sensor telemetry is live.
 An accepted arm reply must also be followed by fresh armed rover telemetry.
@@ -146,8 +147,11 @@ It starts disarmed and uses a 60-second startup gas warmup; the fan may run
 automatically while warming or when an environmental alarm is active.
 Keyboard focus inside a trend chart navigates samples without driving;
 Space/Escape still triggers emergency stop.
-Space/Escape or the emergency-stop button latches stop. Focus loss, hidden page,
-USB loss, stale commands and radio loss remove authority. Reset does not arm.
+Space/Escape or the emergency-stop button latches stop. The same button then
+offers **Resume controls** when conditions are healthy; only that explicit click
+requests a reset. Direction keys never reset the latch. Resume does not arm or
+move: a fresh held direction is required. Focus loss, hidden page, USB loss,
+stale commands and radio loss remove authority.
 The USB lease is 200 ms; rover permits expire at 250 ms and manual command
 deadline is anchored to a receiver-issued permit at 450 ms. Watchdogs remain
 2 seconds, and motor reversal retains its 100 ms dead time.
@@ -161,7 +165,9 @@ python3 tools/operator_bridge.py IDENTIFIED_GATEWAY_PORT
 
 Open the printed localhost URL. The main sensor cards read actual gateway data
 every 200 ms without a control lease or internet. Source ages and link loss expire
-old values; MQ-2 is raw/uncalibrated. Temperature updates at its conversion rate.
+freshness; the last received value stays visible with a small elapsed-time and
+stale label. That display cache never authorizes movement or adds graph samples.
+MQ-2 is raw/uncalibrated. Temperature updates at its conversion rate.
 The bridge serves the same operator panel and owns the serial port; the injected
 transport is selected before native Web Serial. Sensor viewing does not arm or
 start movement. The installed bench gates remain in force.
@@ -176,7 +182,7 @@ optional cloud monitoring/history; its existing publishing limits do not affect
 the local live view. Never send control commands via feeds.
 
 Readings update in place; the page does not reload. Unchanged values are left
-alone, local timestamps show the time only, and phone layouts use two columns.
+alone, sample ages update once per second, and phone layouts use two columns.
 The USB bridge forwards available serial bytes immediately and uses bounded
 long polls for replies. Disconnect cancels pending browser requests and revokes
 that browser connection before queued commands can be forwarded. These changes
