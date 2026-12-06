@@ -372,3 +372,13 @@ While a held drive/steering action renews DRIVE every100ms, the browser omits it
 duplicate USB heartbeat. Any valid owned DRIVE already renews that same200ms USB
 lease. Idle and pre-arm controls continue heartbeats; release still stops
 propulsion, and a failed/lost control stream still expires at existing deadlines.
+
+In `manual_rc`, hold A/D or the left/right arrow keys to adjust the steering
+target gradually. Releasing steering keys holds the chosen angle; W/S does not
+re-centre it. The rate is 0.5 normalized units/second (about 2s from centre to either
+configured limit); a tap or steering-button click nudges 5% of the centre-to-limit
+range. Opposite steering keys held together pause adjustment. Centre/C clears
+held steering and selects neutral. Focus, stop, session and link-loss cleanup also
+clear the held keys, so recovery requires a fresh gesture. Servo pulse limits and
+all control deadlines remain unchanged; percentage is configured travel, not a
+measured wheel angle.

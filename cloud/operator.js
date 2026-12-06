@@ -174,6 +174,9 @@
   let resetAccepted = false;
   let held;
   let rcSteering = 0;
+  const steeringKeys = new Map();
+  const steeringRate = .5; // Normalized travel per second: centre to limit in2s.
+  let steeringAt;
   let driveTimer;
 
   const report = message => setText($('result'),message);
@@ -195,7 +198,9 @@
       integer(state.channel,1,11) && state.rover!==null;
   };
   const localControlRadioFresh = () => manualRc()?(controlAckFresh() || controlRadioFresh()):radioFresh();
-  const steeringIntent = () => manualRc() && rcSteering!==0;
+  const steeringAxis = () => Number([...steeringKeys.values()].includes(1))-Number([...steeringKeys.values()].includes(-1));
+  const steeringIntent = () => manualRc() && (rcSteering!==0 || steeringKeys.size>0);
+  const steeringValue = value => Math.round(Math.max(-1,Math.min(1,value))*1000)/1000;
   const controlIntent = () => !!held || steeringIntent();
   const controlModes = ['sensor_guarded','timed_demo','hazard_range_guarded','manual_rc'];
   const fanTest = () => state?.bench===true && state.rover?.fan_installed===true &&
@@ -235,7 +240,7 @@
     if (demoActive()) return 'Inspection in progress. Manual driving is unavailable.';
     if (arm && (!arm.accepted || !arm.observed)) return 'Preparing controls…';
     if (driveReady() || canArm()) return manualRc()
-      ? 'Select steering with A/D; hold W/S to drive. Release W/S to stop.'
+      ? 'Hold A/D to adjust steering; hold W/S to drive. Release W/S to stop.'
       : 'Click a direction, or hold WASD. Release keys to stop.';
     return 'Waiting for the rover to disarm before granting new driving authority.';
   }
@@ -253,6 +258,8 @@
 
   function resetReady() {
     rcSteering = 0;
+    steeringKeys.clear();
+    steeringAt = undefined;
     clearHeld();
     controlRequests.clear();
     controlAck = undefined;
@@ -562,7 +569,14 @@
 
   function renew() {
     if (!controlIntent()) return;
-    if (!driveReady()) { if (!waitingForArm()) checkSafety(); return; }
+    if (!driveReady()) { steeringAt=clock(); if (!waitingForArm()) checkSafety(); return; }
+    const now=clock();
+    if (manualRc() && steeringKeys.size) {
+      // A stalled tab must not catch up with a sudden large steering jump.
+      const dt=steeringAt===undefined?0:Math.max(0,Math.min(renewMs,now-steeringAt));
+      rcSteering=steeringValue(rcSteering+steeringAxis()*steeringRate*dt/1000);
+    }
+    steeringAt=now;
     if (held?.pulseMs && held.until===undefined) held.until=clock()+held.pulseMs;
     if (held?.until!==undefined && clock()>=held.until) { release(); return; }
     const direction = held?.direction;
@@ -588,6 +602,8 @@
     if (!driveReady() && !canArm() && !waitingForArm()) { report(driveReason()); render(); return; }
     if (value===0) {
       rcSteering = 0;
+      steeringKeys.clear();
+      steeringAt=undefined;
       if (held?.direction==='forward' || held?.direction==='reverse') renew();
       else {
         clearHeld();
@@ -597,12 +613,29 @@
         startRenewing();
       }
     } else {
-      rcSteering = value;
+      rcSteering = steeringValue(rcSteering+value*steeringRate*renewMs/1000);
+      steeringAt=clock();
       if (held?.direction==='centre') clearHeld();
       if (driveReady()) renew();
       else if (!arm) void command('arm');
       startRenewing();
     }
+    render();
+  }
+
+  function beginSteering(key,value) {
+    if (!driveReady() && !canArm() && !waitingForArm()) { report(driveReason()); render(); return; }
+    steeringKeys.set(key,value);
+    const axis=steeringAxis();
+    if (axis) selectSteering(axis);
+    startRenewing();
+  }
+
+  function endSteering(key) {
+    if (!steeringKeys.delete(key)) return;
+    steeringAt=clock();
+    if (!controlIntent()) { clearInterval(driveTimer);driveTimer=undefined; }
+    else renew();
     render();
   }
 
@@ -650,7 +683,10 @@
     const direction = Object.hasOwn(keys,key) && keys[key];
     if (manualRc() && (key==='c' || direction==='left' || direction==='right')) {
       event.preventDefault();
-      if (!event.repeat) selectSteering(key==='c'?0:direction==='left'?-1:1);
+      if (!event.repeat) {
+        if (key==='c') selectSteering(0);
+        else beginSteering(key,direction==='left'?-1:1);
+      }
     } else if (direction) {
       event.preventDefault();
       if (!event.repeat) hold(buttons.find(button=>button.dataset.direction===direction),key);
@@ -663,7 +699,11 @@
       }
     }
   });
-  window.addEventListener('keyup',event=>{ if (held?.source===event.key.toLowerCase()) release(); });
+  window.addEventListener('keyup',event=>{
+    const key=event.key.toLowerCase();
+    endSteering(key);
+    if (held?.source===key) release();
+  });
   window.addEventListener('blur',()=>{ focused=false; pause(); });
   window.addEventListener('focus',()=>{ focused=true; render(); });
   document.addEventListener('visibilitychange',()=>{ if (document.hidden) pause(); else render(); });
@@ -721,13 +761,13 @@
     for (const button of buttons) {
       button.disabled = !open;
       button.classList.toggle('active',button===held?.button || (manualRc() &&
-        ((button.dataset.direction==='left' && rcSteering===-1) || (button.dataset.direction==='right' && rcSteering===1))));
+        ((button.dataset.direction==='left' && rcSteering<0) || (button.dataset.direction==='right' && rcSteering>0))));
     }
     $('centre').hidden = !manualRc();
     $('centre').disabled = !open;
     $('key-label').hidden = manualRc();
     setText($('drive-help'),manualRc()
-      ? 'A/D or ←/→ select steering; C or Centre straightens. W/S or ↑/↓ drive with that angle. Release to stop propulsion. Steering: '+(rcSteering<0?'left':rcSteering>0?'right':'centre')+'.'
+      ? 'Hold A/D or ←/→ to adjust steering; release to keep the angle. Click a steering arrow to nudge. C or Centre straightens. Hold W/S or ↑/↓ to drive. Steering: '+(rcSteering===0?'centre':(rcSteering<0?'left ':'right ')+Math.round(Math.abs(rcSteering)*100)+'%')+'.'
       : 'Click ↑/↓ for ½ second or ←/→ for 2 seconds. Hold keys to run; release to stop.');
     if ($('throttle-limit')) setText($('throttle-limit'),rover && number(rover.motion.manual_throttle_limit,.01,.5)
       ? Math.round(rover.motion.manual_throttle_limit*100)+'% throttle cap' : 'Waiting for rover speed limit');

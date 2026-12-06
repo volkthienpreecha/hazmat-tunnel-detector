@@ -45,9 +45,11 @@ The bridge requires `pyserial`. Open [the local console](http://127.0.0.1:8765/)
 Sensor readings appear automatically without acquiring a control lease. Select
 **Connect USB gateway** to open the arrows/WASD controls. Click an arrow for a
 half-second forward/reverse action, or hold W/S (↑/↓) to drive continuously until
-release. In the explicitly configured `manual_rc` profile, A/D (←/→) selects a
-steering angle that remains selected through W/S presses and releases; C or
-**Centre** straightens it. Release stops propulsion. The page waits for the
+release. In the explicitly configured `manual_rc` profile, hold A/D (←/→) to
+adjust steering gradually, taking about two seconds from centre to either limit.
+Release A/D to keep that angle through W/S presses and releases. Steering arrow
+clicks make small nudges; C or **Centre** straightens it. Release W/S to stop
+propulsion. The page waits for the
 rover's arm acknowledgment and fresh armed telemetry before moving. Opening the
 page never arms or moves. Emergency stop stays latched until **Resume controls**
 is explicitly selected. Bench and stale-link lockouts remain enforced; sensor
