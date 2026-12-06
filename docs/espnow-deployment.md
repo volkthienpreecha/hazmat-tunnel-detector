@@ -113,6 +113,14 @@ range, radio or operator faults can stop/disarm early. Starting again cannot
 extend an active run. Keep the page focused and USB connected throughout.
 
 WASD/arrows renew held manual commands at 100 ms; release commands zero throttle.
+The manual-drive panel explains the current lockout. Fan-only or stationary
+bench mode disables arming and movement even when sensor telemetry is live.
+An accepted arm reply must also be followed by fresh armed rover telemetry.
+The manual throttle cap remains 20%; a successful 50% isolated wheel test does
+not change that limit or commission driving. Verify the motor stall current,
+driver capacity and physical stopping checks before changing actuator permissions.
+Keyboard focus inside a trend chart navigates samples without driving;
+Space/Escape still triggers emergency stop.
 Space/Escape or the emergency-stop button latches stop. Focus loss, hidden page,
 USB loss, stale commands and radio loss remove authority. Reset does not arm.
 The USB lease is 200 ms; rover permits expire at 250 ms and manual command
@@ -132,6 +140,10 @@ old values; MQ-2 is raw/uncalibrated. Temperature updates at its conversion rate
 The bridge serves the same operator panel and owns the serial port; the injected
 transport is selected before native Web Serial. Sensor viewing does not arm or
 start movement. The installed bench gates remain in force.
+Temperature and raw gas trend graphs show up to five minutes of samples received
+by the open page. They start empty on reload and leave gaps for missing or stale
+measurements. Gas remains uncalibrated raw ADC, not ppm. Hover or focus a chart
+and use its arrow keys to inspect actual sample values and timestamps.
 Optional `--cloud-config PRIVATE_CONFIG` publishes existing environmental feeds
 every 15 seconds through the laptop. Disable the gateway cloud publisher first
 to avoid duplicate publishers. Omit that option for a local-only run. Vercel is

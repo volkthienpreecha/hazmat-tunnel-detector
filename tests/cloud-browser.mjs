@@ -3,6 +3,7 @@ import {mkdir, readFile, readdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {runSerialControlTests} from './serial-controls.mjs';
 import {runLocalStreamTests} from './local-stream.mjs';
+import {runTrendTests} from './trends.mjs';
 const assets = await readdir('dist').catch(()=>[]);
 assert.deepEqual(assets.sort(), ['app.js','index.html','operator.js','style.css'], 'hosted output includes only dashboard assets');
 await mkdir('output/playwright',{recursive:true});
@@ -58,4 +59,5 @@ try {
   }
   await runLocalStreamTests(browser);
   await runSerialControlTests(browser);
+  await runTrendTests(browser);
 } finally { await browser.close(); }

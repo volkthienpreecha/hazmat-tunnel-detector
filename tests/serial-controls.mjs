@@ -144,6 +144,50 @@ async function arm(page) {
   assert.equal(await forwardButton(page).isEnabled(),true);
 }
 
+async function testDriveLockReasons(browser) {
+  const {page,errors}=await openConsole(browser);
+  try {
+    await handshake(page,'native',snapshot({bench:true},{sensor_status:{fan:{state:'commanded_only',age_ms:null}}}));
+    const reason=page.locator('#usb-drive-reason');
+    assert.equal(await reason.count(),1,'disabled driving has an inline explanation');
+    assert.match(await reason.textContent(),/fan-only.*propulsion.*disabled/i);
+    await page.keyboard.press('w');
+    assert.equal((await frames(page)).some(item=>['arm','drive'].includes(item.action)),false,'fan-only mode never sends movement');
+    await receive(page,snapshot());
+    assert.match(await reason.textContent(),/arm.*hold/i);
+    await arm(page);
+    assert.match(await reason.textContent(),/ready.*20%/i);
+    const chart=page.locator('[data-trend-chart]').first();
+    await forwardButton(page).focus();
+    await page.keyboard.down('ArrowUp');
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:.2,steering:0});
+    await chart.locator('svg').focus();
+    await page.keyboard.up('ArrowUp');
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0},'release still stops after focus enters a chart');
+    await chart.locator('svg').focus();
+    const before=(await frames(page)).length;
+    await page.keyboard.press('w');
+    await page.keyboard.press('ArrowRight');
+    assert.equal((await frames(page)).slice(before).some(item=>item.action==='drive'),false,'chart keyboard navigation cannot drive');
+    await page.keyboard.press(' ');
+    assert.ok(await request(page,'stop'),'emergency stop remains available from a focused chart');
+    await receive(page,snapshot({}, {}, {latched:true}));
+    assert.match(await reason.textContent(),/stop.*latched/i);
+    assert.deepEqual(errors,[]);
+  } finally { await page.close(); }
+  const other=await openConsole(browser);
+  try {
+    await handshake(other.page);
+    await receive(other.page,snapshot({}, {hazard:'warning'}));
+    assert.match(await other.page.locator('#usb-drive-reason').textContent(),/hazard.*warning/i);
+    await receive(other.page,snapshot({}, {sensors:{distance_cm:null,distance_valid:false,distance_age_ms:0}}));
+    assert.match(await other.page.locator('#usb-drive-reason').textContent(),/fresh.*distance/i);
+    await receive(other.page,snapshot());
+    await other.page.clock.runFor(600);
+    assert.match(await other.page.locator('#usb-drive-reason').textContent(),/telemetry.*stale/i);
+  } finally { await other.page.close(); }
+}
+
 async function testDriveAndFocus(browser) {
   const {page,requests,errors} = await openConsole(browser,1440,'both');
   try {
@@ -500,6 +544,7 @@ async function testIsolatedFanBench(browser) {
 }
 
 export async function runSerialControlTests(browser) {
+  await testDriveLockReasons(browser);
   await testIsolatedFanBench(browser);
   await testBenchTimingDraft(browser);
   await testCompactDeviceState(browser);

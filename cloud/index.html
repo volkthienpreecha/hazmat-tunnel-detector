@@ -13,7 +13,7 @@
 <div class="shell">
   <aside class="sidebar"><div class="section-label">Inspection unit</div><h1>Rover 01</h1>
     <span class="mode">Adafruit IO monitoring</span>
-    <nav aria-label="Console sections"><a class="selected" href="#environment">Environment</a><a href="#operator">USB controls</a></nav>
+    <nav aria-label="Console sections"><a class="selected" href="#environment">Environment</a><a href="#operator">USB controls</a><a href="#trends">Sensor history</a></nav>
   </aside>
   <main>
     <div class="page-title"><div><p class="eyebrow">Mobile environment inspection</p><h2>Inspection overview</h2></div></div>
@@ -41,6 +41,7 @@
         <div class="usb-controls">
           <section class="usb-control" aria-labelledby="usb-drive-title">
             <div class="section-heading"><h4 id="usb-drive-title">Manual drive</h4><p class="usb-note">20% throttle cap</p></div>
+            <p id="usb-drive-reason" class="usb-note" role="status"></p>
             <div class="usb-buttons">
               <button type="button" id="usb-arm" disabled>Arm rover</button>
               <button type="button" id="usb-disarm" disabled>Disarm</button>
@@ -75,6 +76,25 @@
           </div>
         </div>
       </div>
+    </section>
+    <section id="trends" aria-labelledby="trends-title">
+      <div class="section-heading"><h3 id="trends-title">Sensor history</h3><span>Last 5 minutes</span></div>
+      <p class="trend-intro">Received samples only. Gaps mark unavailable readings.</p>
+      <div class="trend-grid">
+        <article id="gas-trend" class="sensor-trend" data-trend-chart data-feed="gas-level" data-unit="raw ADC" data-warning="30000" data-danger="45000" data-range="65535">
+          <div class="trend-heading"><h4 id="gas-trend-title">Gas · MQ2</h4><span class="trend-state">Waiting for samples</span></div>
+          <p class="trend-quality">Raw ADC · MQ2 uncalibrated</p>
+          <div class="trend-plot"><svg tabindex="0" role="img" aria-labelledby="gas-trend-title" aria-describedby="trend-help gas-trend-readout"></svg><p class="trend-empty">Waiting for numeric samples</p></div>
+          <p class="trend-readout" id="gas-trend-readout">No sample selected</p>
+        </article>
+        <article id="temperature-trend" class="sensor-trend" data-trend-chart data-feed="temperature" data-unit="°C" data-warning="35" data-danger="40" data-range="50">
+          <div class="trend-heading"><h4 id="temperature-trend-title">Ambient temperature</h4><span class="trend-state">Waiting for samples</span></div>
+          <p class="trend-quality">Degrees Celsius</p>
+          <div class="trend-plot"><svg tabindex="0" role="img" aria-labelledby="temperature-trend-title" aria-describedby="trend-help temperature-trend-readout"></svg><p class="trend-empty">Waiting for numeric samples</p></div>
+          <p class="trend-readout" id="temperature-trend-readout">No sample selected</p>
+        </article>
+      </div>
+      <p id="trend-help" class="trend-help">Hover or focus a plot to inspect samples. Arrow keys step through history; Home / End select the first / latest sample. Warning and danger guides are reference thresholds.</p>
     </section>
     <footer><span>Hazmat Tunnel Detector / MECH100</span></footer>
   </main>

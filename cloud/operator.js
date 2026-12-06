@@ -194,6 +194,27 @@
   const demoActive = () => radioFresh() && motion()?.armed===true && Object.hasOwn(demoPhases,motion().phase);
   const pendingAction = action => [...pending.values()].some(record=>record.action===action);
 
+  function driveReason() {
+    if (portState!=='open') return 'Connect the USB gateway to use local controls.';
+    if (!active()) return 'Focus this tab to use local controls.';
+    if (!authenticated) return 'Waiting for the USB gateway handshake.';
+    if (!usbFresh()) return 'USB telemetry is stale. Driving is disabled.';
+    if (!radioFresh()) return 'Waiting for fresh rover radio telemetry. Driving is disabled.';
+    if (state.bench===true) return fanTest()
+      ? 'Driving locked by rover: fan-only mode. Propulsion is disabled.'
+      : 'Driving locked by rover: stationary bench mode. Propulsion is disabled.';
+    if (!rangeReady()) return 'Driving requires a fresh, valid distance reading.';
+    if (!['sensor_guarded','timed_demo','hazard_range_guarded'].includes(motion()?.motion_mode))
+      return 'Driving is unavailable in the rover’s current control mode.';
+    if (stopRequested || motion().latched===true) return 'Emergency stop latched. Reset when clear, then arm again.';
+    if (state.rover.hazard!=='normal') return 'Driving blocked by hazard status: '+title(state.rover.hazard)+'.';
+    if (demoActive() || pendingAction('inspect')) return 'Inspection in progress. Manual driving is unavailable.';
+    if (arm && (!arm.accepted || !arm.observed)) return 'Waiting for rover arm confirmation and armed telemetry.';
+    if (driveReady()) return 'Ready · Hold WASD, arrow keys, or a direction button. Release to stop. Maximum 20% throttle.';
+    if (canArm()) return 'Arm the rover, then hold WASD, arrow keys, or a direction button. Release to stop.';
+    return 'Waiting for the rover to disarm before granting new driving authority.';
+  }
+
   function clearHeld() {
     const prior = held;
     held = null;
@@ -517,7 +538,7 @@
       if (!event.repeat) void stop('stop');
       return;
     }
-    if (event.altKey || event.ctrlKey || event.metaKey || event.target.closest?.('input,select,textarea,[contenteditable]')) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.target.closest?.('input,select,textarea,[contenteditable],[data-trend-chart]')) return;
     const key = event.key.toLowerCase();
     const direction = Object.hasOwn(keys,key) && keys[key];
     if (direction && driveReady()) {
@@ -675,6 +696,7 @@
     $('disarm').disabled = !open || !authenticated;
     $('reset').disabled = !canReset();
     for (const button of buttons) button.disabled = !driveReady() || pendingAction('inspect');
+    if ($('drive-reason')) setText($('drive-reason'),driveReason());
     $('fan-on').disabled = $('fan-auto').disabled = !canFan();
     setText($('fan-on'),fanTest()?'Test fan on · 5 s':'Force fan on');
     setText($('fan-auto'),fanTest()?'Fan off':'Return fan to automatic');

@@ -60,6 +60,150 @@ function render() {
   else if (states.includes('stale')) message = 'Stale readings.';
   else message = 'Partial telemetry.';
   if (notice.textContent !== message) notice.textContent = message;
+  renderTrends(estimatedNow,live);
+}
+
+// History is collected from received samples, never from the render timer.
+// A lost/expired feed breaks the next segment while retaining its old samples.
+const trendWindow = 5 * 60 * 1000;
+const trendLimit = 1500;
+const setAttr = (node,name,value) => {value=String(value);if(node.getAttribute(name)!==value)node.setAttribute(name,value);};
+const svgNode = (name,attributes={}) => {
+  const node=document.createElementNS('http://www.w3.org/2000/svg',name);
+  for(const [key,value] of Object.entries(attributes))setAttr(node,key,value);
+  return node;
+};
+
+function makeTrend(root) {
+  const svg=root.querySelector('svg');
+  const chart={root,svg,points:[],lastTime:-Infinity,broken:true,dirty:true,second:null,now:0,selected:null};
+  chart.grid=svgNode('g');svg.append(chart.grid);
+  chart.ticks=Array.from({length:3},()=>{
+    const line=svgNode('line',{class:'trend-gridline'}),label=svgNode('text',{class:'trend-axis','text-anchor':'end'});
+    chart.grid.append(line,label);return {line,label};
+  });
+  chart.thresholds=['warning','danger'].map(level=>{
+    const value=Number(root.dataset[level]);
+    const line=svgNode('line',{class:'trend-'+level,'data-threshold':value});
+    const label=svgNode('text',{class:'trend-threshold-label','text-anchor':'end'});
+    setText(label,`${level==='warning'?'Warning':'Danger'} ${decimals.format(value)}`);
+    svg.append(line,label);return {line,label,value};
+  });
+  chart.times=Array.from({length:3},()=>{const node=svgNode('text',{class:'trend-axis'});svg.append(node);return node;});
+  chart.line=svgNode('path',{class:'trend-line'});
+  chart.dots=svgNode('path',{class:'trend-points'});
+  chart.cursor=svgNode('line',{class:'trend-cursor'});
+  chart.marker=svgNode('circle',{class:'trend-selected',r:4});
+  svg.append(chart.line,chart.dots,chart.cursor,chart.marker);
+  chart.readout=root.querySelector('.trend-readout');
+  chart.value=document.createElement('span');chart.time=document.createElement('time');
+  chart.readout.replaceChildren(chart.value,chart.time);
+  chart.draw=()=>drawTrend(chart);
+  const select=event=>{
+    if(!chart.points.length)return;
+    const box=svg.getBoundingClientRect();
+    const at=chart.now-trendWindow+Math.max(0,Math.min(1,(event.clientX-box.left-48)/(box.width-60)))*trendWindow;
+    chart.selected=chart.points.reduce((best,point)=>Math.abs(point.time-at)<Math.abs(best.time-at)?point:best).time;
+    chart.draw();
+  };
+  svg.addEventListener('pointermove',select);
+  svg.addEventListener('pointerleave',()=>{if(document.activeElement!==svg){chart.selected=null;chart.draw();}});
+  svg.addEventListener('focus',()=>{chart.selected=chart.points.at(-1)?.time??null;chart.draw();});
+  svg.addEventListener('blur',()=>{chart.selected=null;chart.draw();});
+  svg.addEventListener('keydown',event=>{
+    if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.key))return;
+    event.preventDefault();event.stopPropagation();
+    const points=chart.points;if(!points.length)return;
+    let index=points.findIndex(point=>point.time===chart.selected);
+    if(index<0)index=points.length-1;
+    index=event.key==='Home'?0:event.key==='End'?points.length-1
+      :Math.max(0,Math.min(points.length-1,index+(['ArrowLeft','ArrowDown'].includes(event.key)?-1:1)));
+    chart.selected=points[index].time;chart.draw();
+  });
+  new ResizeObserver(()=>chart.draw()).observe(svg);
+  return chart;
+}
+
+function drawTrend(chart) {
+  const {root,svg,points,now}=chart;
+  const cutoff=now-trendWindow;
+  while(points.length && points[0].time<cutoff)points.shift();
+  const width=Math.max(280,svg.clientWidth),height=210,left=48,right=width-12,top=18,bottom=180;
+  const low=Math.min(0,...points.map(point=>point.value));
+  const high=Math.max(Number(root.dataset.range),...points.map(point=>point.value));
+  const min=low<0?low-Math.max(1,(high-low)*.05):0;
+  const max=high>Number(root.dataset.range)?high+Math.max(1,(high-min)*.05):high;
+  const x=time=>left+(time-cutoff)/trendWindow*(right-left);
+  const y=value=>bottom-(value-min)/(max-min)*(bottom-top);
+  const n=value=>value.toFixed(2);
+  setAttr(svg,'viewBox',`0 0 ${width} ${height}`);
+  chart.ticks.forEach(({line,label},i)=>{
+    const value=min+(max-min)*i/2;const row=y(value);
+    for(const [key,val] of Object.entries({x1:left,x2:right,y1:row,y2:row}))setAttr(line,key,val);
+    setAttr(label,'x',left-7);setAttr(label,'y',row+3);setText(label,decimals.format(value));
+  });
+  chart.thresholds.forEach(({line,label,value})=>{
+    const row=y(value);
+    for(const [key,val] of Object.entries({x1:left,x2:right,y1:row,y2:row}))setAttr(line,key,val);
+    setAttr(label,'x',right-2);setAttr(label,'y',row-5);
+  });
+  chart.times.forEach((label,i)=>{
+    const time=cutoff+trendWindow*i/2;
+    setAttr(label,'x',left+(right-left)*i/2);setAttr(label,'y',201);
+    setAttr(label,'text-anchor',i===0?'start':i===2?'end':'middle');
+    setAttr(label,'visibility',width<400&&i===1?'hidden':'visible');
+    setText(label,now?timeFormat.format(new Date(time)):'—');
+  });
+  let segments=0;
+  const path=points.map((point,i)=>{
+    const start=i===0||point.start;if(start)segments++;
+    return `${start?'M':'L'}${n(x(point.time))},${n(y(point.value))}`;
+  }).join(' ');
+  setAttr(chart.line,'d',path);
+  setAttr(chart.dots,'d',points.map(point=>`M${n(x(point.time))},${n(y(point.value))}h.01`).join(' '));
+  setAttr(svg,'data-count',points.length);setAttr(svg,'data-segments',segments);
+  const empty=root.querySelector('.trend-empty');
+  if(empty.hidden!==!!points.length)empty.hidden=!!points.length;
+  const selected=points.find(point=>point.time===chart.selected);
+  const point=selected||points.at(-1);
+  setAttr(chart.cursor,'visibility',selected?'visible':'hidden');
+  setAttr(chart.marker,'visibility',selected?'visible':'hidden');
+  if(selected){
+    for(const [key,val] of Object.entries({x1:x(point.time),x2:x(point.time),y1:top,y2:bottom}))setAttr(chart.cursor,key,val);
+    setAttr(chart.marker,'cx',x(point.time));setAttr(chart.marker,'cy',y(point.value));
+  }
+  setText(chart.value,point?`${decimals.format(point.value)} ${root.dataset.unit} · `:'No sample selected');
+  setText(chart.time,point?new Date(point.time).toISOString().replace('T',' ').replace('Z',' UTC'):'');
+  if(point)setAttr(chart.time,'datetime',new Date(point.time).toISOString());
+  else if(chart.time.hasAttribute('datetime'))chart.time.removeAttribute('datetime');
+}
+
+const trends=Array.from(document.querySelectorAll('[data-trend-chart]'),makeTrend);
+function renderTrends(estimatedNow,live) {
+  for(const chart of trends){
+    const feed=snapshot?.feeds[chart.root.dataset.feed];
+    const when=Date.parse(feed?.sampledAt);
+    const expiry=local?Math.min(Date.parse(snapshot?.expiresAt),Date.parse(feed?.expiresAt)):when+(snapshot?.freshnessMs||0);
+    const fresh=!unavailable&&feed?.status==='fresh'&&Number.isFinite(when)&&typeof feed.value==='number'&&Number.isFinite(feed.value)
+      &&(local?live&&estimatedNow<expiry:estimatedNow<=expiry);
+    const state=fresh?'fresh':!snapshot||!feed||feed.status==='empty'?'waiting':'stale';
+    const status=chart.root.querySelector('.trend-state');
+    setText(status,state==='fresh'?'Live samples':state==='waiting'?'Waiting for samples':'Stale · history only');
+    setAttr(status,'data-state',state);
+    if(!fresh)chart.broken=true;
+    // A temperature sample can remain fresh across several renewed radio leases.
+    // Retain that observed continuity without turning duplicate polls into samples.
+    if(fresh&&when===chart.lastTime&&chart.points.length)chart.points.at(-1).expiry=expiry;
+    if(fresh&&when>chart.lastTime){
+      const previous=chart.points.at(-1);
+      chart.points.push({time:when,value:feed.value,expiry,start:chart.broken||!previous||when>=previous.expiry});
+      if(chart.points.length>trendLimit)chart.points.splice(0,chart.points.length-trendLimit);
+      chart.lastTime=when;chart.broken=false;chart.dirty=true;
+    }
+    chart.now=Math.max(chart.now,estimatedNow||0);
+    const second=Math.floor(chart.now/1000);
+    if(chart.dirty||chart.second!==second){chart.draw();chart.dirty=false;chart.second=second;}
+  }
 }
 
 async function poll() {
