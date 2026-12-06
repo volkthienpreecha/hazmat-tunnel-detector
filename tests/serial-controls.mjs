@@ -341,7 +341,31 @@ async function testManualRcIgnoresSensorsButRequiresLiveControl(browser) {
   }finally{await page.close();}
 }
 
+async function testHeldWAndSContinueWithoutRepeatedKeypresses(browser) {
+  const {page,errors}=await openConsole(browser);
+  try {
+    await handshake(page);
+    await forwardButton(page).click();const proposed=await request(page,'arm');
+    await page.keyboard.down('w');
+    await ack(page,proposed.seq);await receive(page,armedSnapshot({}, {}, {manual_throttle_limit:.5}));
+    for(const [key,throttle] of [['w',.5],['s',-.5]]) {
+      if(key==='s')await page.keyboard.down(key);
+      const before=(await frames(page)).filter(x=>x.action==='drive').length;
+      for(let i=0;i<30;i++) {
+        await receive(page,armedSnapshot({}, {}, {manual_throttle_limit:.5}));
+        await page.clock.runFor(100);
+        assert.deepEqual((await request(page,'drive')).payload,{throttle,steering:0},'one keydown must sustain driving past the click duration');
+      }
+      assert.ok((await frames(page)).filter(x=>x.action==='drive').length-before>=29);
+      await page.keyboard.up(key);
+      assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0},'keyup stops immediately');
+    }
+    assert.deepEqual(errors,[]);
+  }finally{await page.close();}
+}
+
 export async function runSerialControlTests(browser) {
+  await testHeldWAndSContinueWithoutRepeatedKeypresses(browser);
   await testManualRcIgnoresSensorsButRequiresLiveControl(browser);
   await testSingleClickArmsPulsesAndStops(browser);
   await testHeldGestureArmsOnlyAfterBothConfirmations(browser);

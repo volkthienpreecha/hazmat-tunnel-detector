@@ -522,7 +522,15 @@
   }
 
   function hold(button, source, pulseMs=0) {
-    if (held) return;
+    if (held) {
+      if (held.source==='click' && source!=='click') {
+        held.button.classList.remove('active');
+        held={button,direction:button.dataset.direction,source,pulseMs:0};
+        button.classList.add('active');
+        renew();
+      }
+      return;
+    }
     if (!driveReady() && !canArm()) { report(driveReason()); render(); return; }
     held = {button,direction:button.dataset.direction,source,pulseMs};
     button.classList.add('active');
