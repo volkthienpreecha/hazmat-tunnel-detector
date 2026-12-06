@@ -21,7 +21,7 @@ def radio_options(c):
 
 class EspNowTransport:
     def __init__(self,c,network=None,espnow=None):
-        self.options=radio_options(c);self.sta=None;self.raw=None
+        self.options=radio_options(c);self.sta=None;self.raw=None;self.faulted=False
         if network is None:import network
         if espnow is None:import espnow
         if getattr(espnow,'MAX_DATA_LEN',0)<250:raise ValueError('ESP-NOW250byte support required')
@@ -36,14 +36,27 @@ class EspNowTransport:
             self.close();raise
 
     @property
-    def channel(self):return self.sta.config('channel')
+    def channel(self):
+        if self.faulted:return None
+        try:return self.sta.config('channel')
+        except OSError:self.faulted=True;return None
 
     def set_channel(self,channel):
-        if self.sta.isconnected():return False
-        self.sta.config(channel=channel);return True
+        if self.faulted:return False
+        try:
+            if self.sta.isconnected():return False
+            self.sta.config(channel=channel);return True
+        except OSError:self.faulted=True;return False
 
-    def send(self,data):return self.raw.send(self.options['peer_mac'],data,False)
-    def recv(self):return self.raw.irecv(0)
+    def send(self,data):
+        if self.faulted:return False
+        try:return self.raw.send(self.options['peer_mac'],data,False)
+        except OSError:self.faulted=True;raise
+
+    def recv(self):
+        if self.faulted:raise OSError('radio channel unavailable')
+        try:return self.raw.irecv(0)
+        except OSError:self.faulted=True;raise
 
     def close(self):
         if self.raw is not None:

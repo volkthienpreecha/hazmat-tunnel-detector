@@ -98,14 +98,16 @@ function makeTrend(root) {
     const line=svgNode('line',{class:'trend-'+level,'data-threshold':value});
     const label=svgNode('text',{class:'trend-threshold-label','text-anchor':'end'});
     setText(label,`${level==='warning'?'Warning':'Danger'} ${decimals.format(value)}`);
-    svg.append(line,label);return {line,label,value};
+    svg.append(line,label);return {line,label,value,level};
   });
   chart.times=Array.from({length:3},()=>{const node=svgNode('text',{class:'trend-axis'});svg.append(node);return node;});
   chart.line=svgNode('path',{class:'trend-line'});
   chart.dots=svgNode('path',{class:'trend-points'});
   chart.cursor=svgNode('line',{class:'trend-cursor'});
   chart.marker=svgNode('circle',{class:'trend-selected',r:4});
-  svg.append(chart.line,chart.dots,chart.cursor,chart.marker);
+  const clip=svgNode('clipPath',{id:root.id+'-clip'});chart.clip=svgNode('rect');clip.append(chart.clip);
+  const data=svgNode('g',{class:'trend-data','clip-path':`url(#${root.id}-clip)`});
+  data.append(chart.line,chart.dots,chart.cursor,chart.marker);svg.append(clip,data);
   chart.readout=root.querySelector('.trend-readout');
   chart.value=document.createElement('span');chart.time=document.createElement('time');
   chart.readout.replaceChildren(chart.value,chart.time);
@@ -140,24 +142,39 @@ function drawTrend(chart) {
   const cutoff=now-trendWindow;
   while(points.length && points[0].time<cutoff)points.shift();
   const width=Math.max(280,svg.clientWidth),height=210,left=48,right=width-12,top=18,bottom=180;
-  const low=Math.min(0,...points.map(point=>point.value));
-  const high=Math.max(Number(root.dataset.range),...points.map(point=>point.value));
-  const min=low<0?low-Math.max(1,(high-low)*.05):0;
-  const max=high>Number(root.dataset.range)?high+Math.max(1,(high-min)*.05):high;
+  const low=points.length?Math.min(...points.map(point=>point.value)):0;
+  const high=points.length?Math.max(...points.map(point=>point.value)):0;
+  // Scale to received data, with headroom and a useful range for steady readings.
+  // Reference thresholds never widen the scale and hide small sensor changes.
+  const span=Math.max(Number(root.dataset.minSpan), (high-low)*1.3);
+  let min=(low+high-span)/2;
+  if(root.dataset.feed==='gas-level'&&low>=0)min=Math.max(0,min);
+  const fixed=root.dataset.max!==undefined;
+  if(fixed)min=Number(root.dataset.min);
+  const max=fixed?Number(root.dataset.max):min+span;
   const x=time=>left+(time-cutoff)/trendWindow*(right-left);
   const y=value=>bottom-(value-min)/(max-min)*(bottom-top);
   const n=value=>value.toFixed(2);
   setAttr(svg,'viewBox',`0 0 ${width} ${height}`);
+  for(const [key,value] of Object.entries({x:left,y:top,width:right-left,height:bottom-top}))setAttr(chart.clip,key,value);
   chart.ticks.forEach(({line,label},i)=>{
     const value=min+(max-min)*i/2;const row=y(value);
     for(const [key,val] of Object.entries({x1:left,x2:right,y1:row,y2:row}))setAttr(line,key,val);
     setAttr(label,'x',left-7);setAttr(label,'y',row+3);setText(label,decimals.format(value));
   });
-  chart.thresholds.forEach(({line,label,value})=>{
+  const outside=[];
+  chart.thresholds.forEach(({line,label,value,level})=>{
+    const visible=value>=min&&value<=max;
+    setAttr(line,'visibility',visible?'visible':'hidden');
+    setAttr(label,'visibility',visible?'visible':'hidden');
+    if(!visible)outside.push(`${level==='warning'?'Warning':'Danger'} ${decimals.format(value)} (${value>max?'above':'below'} range)`);
     const row=y(value);
     for(const [key,val] of Object.entries({x1:left,x2:right,y1:row,y2:row}))setAttr(line,key,val);
     setAttr(label,'x',right-2);setAttr(label,'y',row-5);
   });
+  if(fixed)for(const [name,count] of [['below',points.filter(point=>point.value<min).length],['above',points.filter(point=>point.value>max).length]])
+    if(count)outside.push(`${count} sample${count===1?'':'s'} ${name} range`);
+  setText(root.querySelector('.trend-scale'),`${fixed?'Fixed':'Auto'} scale · ${decimals.format(min)}–${decimals.format(max)} ${root.dataset.unit}${outside.length?' · '+outside.join(' · '):''}`);
   chart.times.forEach((label,i)=>{
     const time=cutoff+trendWindow*i/2;
     setAttr(label,'x',left+(right-left)*i/2);setAttr(label,'y',201);

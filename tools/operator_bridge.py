@@ -45,6 +45,21 @@ class Bridge:
         self.latest=None;self.latest_at=None;self.last_request=None;self.running=True
         self.connected=True;self.generation=0;self.reconnect=reconnect
         self.retry_at=None;self.retry_delay=.5
+        self.events=deque(maxlen=32)
+        self.counts=dict(serial_errors=0,serial_reopens=0,write_timeouts=0,read_overruns=0,radio_offline=0,radio_session_changes=0)
+
+    def _event(self,kind,**details):
+        # Caller holds the bridge lock. Keep credentials and application payloads
+        # out of this bounded diagnostic history.
+        event=dict(at=datetime.now(timezone.utc).isoformat(timespec='milliseconds'),kind=kind,**details)
+        self.events.append(event)
+        print('Link event: '+json.dumps(event),flush=True)
+
+    def status(self):
+        with self.lock:
+            age=None if self.latest_at is None else max(0,int(self.clock()*1000)-self.latest_at)
+            return dict(connected=self.connected,generation=self.generation,state_age_ms=age,
+                        counts=dict(self.counts),events=list(self.events))
 
     def ingest(self,data,now,generation=None):
         with self.changed:
@@ -56,6 +71,14 @@ class Bridge:
                         try:value=expand_usb(json.loads(self.buffer[len(PREFIX):]))
                         except (ValueError,TypeError,KeyError,IndexError,UnicodeError):value=None
                         if isinstance(value,dict) and value.get('v')==1 and value.get('type')=='state':
+                            previous=self.latest
+                            if previous is not None:
+                                if previous.get('radio_connected') is True and value.get('radio_connected') is False:
+                                    self.counts['radio_offline']+=1;self._event('radio_offline')
+                                if any(previous.get(k)!=value.get(k) for k in ('gateway_session','rover_session')):
+                                    self.counts['radio_session_changes']+=1
+                                    self._event('radio_session_changed',gateway_changed=previous.get('gateway_session')!=value.get('gateway_session'),
+                                                rover_changed=previous.get('rover_session')!=value.get('rover_session'))
                             self.latest=value;self.latest_at=now
                     self.buffer=bytearray();self.discard=False
                 elif not self.discard:
@@ -90,7 +113,9 @@ class Bridge:
             self._connection(connection)
             if not self.running:raise OSError('local serial connection unavailable')
             link=dict(connected=self.connected,generation=self.generation)
-            if self.rows and after<self.rows[0][0]-1:return dict(cursor=self.cursor,lost=True,data='',**link)
+            if self.rows and after<self.rows[0][0]-1:
+                self.counts['read_overruns']+=1;self._event('browser_read_overrun')
+                return dict(cursor=self.cursor,lost=True,data='',**link)
             data=b''.join(value for cursor,value in self.rows if cursor>after)
             return dict(cursor=self.cursor,lost=False,data=base64.b64encode(data).decode(),**link)
 
@@ -110,16 +135,19 @@ class Bridge:
         if value['action']=='hello' and not identity(value['payload'].get('challenge')):raise ValueError('invalid gateway challenge')
         data=encode_usb(value)
         remaining=deadline-self.clock()
-        if remaining<=0 or not self.write_lock.acquire(timeout=remaining):raise OSError('local serial write queue expired')
+        def expired():
+            with self.lock:self.counts['write_timeouts']+=1;self._event('write_deadline')
+            raise OSError('local serial write queue expired')
+        if remaining<=0 or not self.write_lock.acquire(timeout=remaining):expired()
         try:
-            if self.clock()>=deadline:raise OSError('local serial write queue expired')
+            if self.clock()>=deadline:expired()
             with self.lock:
                 self._connection(connection)
                 if not self.running or not self.connected or generation!=self.generation:raise OSError('local serial connection unavailable')
             try:
                 if self.serial.write(data)!=len(data):raise OSError('partial serial write; control lease will expire')
-            except OSError:
-                self.serial_lost();raise
+            except OSError as error:
+                self.serial_lost('write',error);raise
             with self.lock:
                 if not self.connected or generation!=self.generation:raise OSError('USB connection changed during write')
                 self.last_request=value;self.last_connection=connection
@@ -145,10 +173,12 @@ class Bridge:
                 except OSError:pass
         finally:self.write_lock.release()
 
-    def serial_lost(self):
+    def serial_lost(self,operation='read',error=None):
         with self.changed:
             if not self.connected:return
             self.connected=False;self.generation+=1;self.cursor+=1
+            self.counts['serial_errors']+=1
+            self._event('serial_error',operation=operation,error_type=type(error).__name__ if error is not None else 'unknown',errno=getattr(error,'errno',None))
             self.rows.clear();self.buffer=bytearray();self.discard=False
             self.latest=None;self.latest_at=None;self.last_request=None;self.last_connection=None
             self.retry_delay=.5;self.retry_at=self.clock()+self.retry_delay
@@ -167,6 +197,7 @@ class Bridge:
                     with self.changed:
                         if not self.running:port.close();return
                         self.serial=port;self.connected=True
+                        self.counts['serial_reopens']+=1;self._event('serial_reopened')
                         self.retry_at=None;self.retry_delay=.5;self.changed.notify_all()
                 print('Identified gateway USB reopened; waiting for fresh telemetry',flush=True)
             except OSError:
@@ -177,8 +208,8 @@ class Bridge:
             data=self.serial.read(1)
             waiting=min(getattr(self.serial,'in_waiting',0),4095)
             if data and waiting:data+=self.serial.read(waiting)
-        except Exception:
-            self.serial_lost();return
+        except Exception as error:
+            self.serial_lost('read',error);return
         if data:self.ingest(data,int(time.monotonic()*1000),generation)
 
     def pump(self):
@@ -295,6 +326,9 @@ def handler(bridge,token,port):
                 except (ValueError,KeyError):return self.reply(400,dict(error='invalid or closed local read'))
                 except OSError:return self.reply(503,dict(error='local serial connection unavailable'))
                 return self.reply(200,value)
+            if path=='/bridge/status':
+                if not secrets.compare_digest(self.headers.get('X-Bridge-Token',''),token):return self.reply(403,dict(error='local bridge token required'))
+                return self.reply(200,bridge.status())
             if path=='/api/state':return self.reply(200,local_state(bridge,int(time.monotonic()*1000),time.time()))
             names={'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),'/operator.js':('operator.js','text/javascript'),'/style.css':('style.css','text/css')}
             if path=='/bridge-client.js':return self.reply(200,(ROOT/'tools/bridge-client.js').read_bytes(),'text/javascript')

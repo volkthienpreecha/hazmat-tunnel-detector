@@ -86,6 +86,9 @@ watchdog handling.
 The dashboard updates readings without reloading the page. If a sensor stops
 reporting, its last reading stays visible with its age and a stale label. The
 history plots show received samples and leave gaps where data is unavailable.
+Temperature uses a fixed 10–35°C axis. Gas uses an adaptive axis spanning at least
+512 raw ADC counts, with its current range labelled below the plot. Thresholds
+outside that range are listed rather than forcing small changes into a flat line.
 MQ-2 values are raw 16-bit ADC readings, not ppm or identification of a gas.
 
 The rover example configuration uses these thresholds:
@@ -109,6 +112,9 @@ The local bridge also reopens the identified gateway after a USB interruption,
 even if its port name changes. The browser stays open and repeats its handshake;
 old steering and held-key commands are cleared before controls become available
 again.
+Temporary local HTTP interruptions also reconnect automatically. A failed write
+is discarded, and recovery requires a new control gesture. Radio driver failures
+stay offline for a bounded retry instead of abandoning the running application.
 
 ## Current rover wiring
 

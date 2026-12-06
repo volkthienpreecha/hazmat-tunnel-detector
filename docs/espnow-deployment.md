@@ -362,11 +362,29 @@ writes are discarded rather than replayed. Fresh telemetry and the usual USB
 handshake restore availability; movement still needs a new gesture. Devices
 without a stable USB serial identity retain the terminal-failure behavior.
 
+The browser also retries interrupted local HTTP reads after 250ms, backing off
+to at most two seconds, and acquires a new local reader session. Buffer overruns
+drop old bytes and resume at the latest cursor. Each path clears held controls
+and requires a fresh gateway handshake and user gesture. Failed or timed-out
+writes are discarded; no movement is queued for later replay. Closing the
+controls cancels pending reconnects.
+
+For fault attribution, `/bridge/status` accepts the existing `X-Bridge-Token`
+header and exposes bounded event history plus separate serial error/reopen,
+write deadline, read overrun, radio-offline and radio-session-change counters.
+The bridge log records the same events without credentials or command payloads.
+A radio session change can be a recovery restart, so it alone does not prove
+a brownout. HTTP failures are labelled separately from USB transport failures.
+
 Both production ESP-NOW applications rebuild their radio and communication session
 after three seconds without authenticated peer traffic. Failed attempts back off
 to 6, 12, 24 and at most 30 seconds. Fresh traffic restores the initial delay;
 an intentional gateway Wi-Fi scan defers recovery. A transient radio initialization
 failure stays offline while servicing USB and the watchdog until the next retry.
+This includes initial startup. Send, receive or channel driver errors invalidate the
+failed transport, discard partial receive batches and queued commands, and keep
+sends inert until the existing recovery policy rebuilds it. Replay history is
+preserved until a new session is created; configuration errors still fail validation.
 
 Recovery uses new boot nonces and clears queued commands, permits and operator
 ownership. Rover outputs are stopped before recovery; the new rover session starts

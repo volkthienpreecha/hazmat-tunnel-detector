@@ -92,5 +92,33 @@ class ReconnectTests(unittest.TestCase):
         bridge.ingest(stale,500,generation=0)
         self.assertIsNone(bridge.latest);self.assertEqual(bridge.read(0)['data'],'')
 
+    def test_diagnostics_distinguish_usb_error_from_radio_session_rotation(self):
+        from firmware.shared.usb import encode_usb
+        bridge=module.Bridge(Port(failed=True),reconnect=lambda:Port())
+        status=getattr(bridge,'status',None)
+        self.assertIsNotNone(status,'persistent connection diagnostics must identify the failed layer')
+        for gateway,rover,live in [('a'*16,'b'*16,True),('a'*16,'b'*16,False),('c'*16,'d'*16,True)]:
+            bridge.ingest(encode_usb(dict(v=1,type='state',gateway_session=gateway,rover_session=rover,radio_connected=live)),100)
+        before=status()
+        self.assertTrue(before['connected']);self.assertEqual(before['generation'],0)
+        self.assertEqual(before['counts']['radio_offline'],1)
+        self.assertEqual(before['counts']['radio_session_changes'],1)
+        bridge.pump_once();after=status()
+        self.assertFalse(after['connected']);self.assertEqual(after['counts']['serial_errors'],1)
+        self.assertEqual(after['events'][-1]['kind'],'serial_error')
+        self.assertEqual(after['events'][-1]['operation'],'read')
+        self.assertEqual(after['events'][-1]['error_type'],'OSError')
+        self.assertNotIn('token',after)
+
+    def test_a_write_deadline_is_reported_without_claiming_usb_was_lost(self):
+        from firmware.shared.usb import encode_usb
+        bridge=module.Bridge(Port())
+        request=encode_usb(dict(v=1,session='a'*16,gateway_session='b'*16,seq=1,action='heartbeat',payload={}))
+        with self.assertRaises(OSError):bridge.write(request,expires_at=0)
+        status=getattr(bridge,'status',None)
+        self.assertIsNotNone(status)
+        self.assertTrue(status()['connected']);self.assertEqual(status()['generation'],0)
+        self.assertEqual(status()['counts']['write_timeouts'],1)
+
 
 if __name__=='__main__':unittest.main()

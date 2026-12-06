@@ -218,7 +218,11 @@ class RadioPeer:
         if flush:self._flush()
         out=[]
         for _ in range(4):
-            mac,data=self.transport.recv()
+            try:mac,data=self.transport.recv()
+            except OSError:
+                # Preserve receiver replay history, but no partially received
+                # batch or queued command may survive a driver failure.
+                self.errors+=1;self.invalidate();return []
             if mac is None:break
             if mac!=self.peer_mac:self.errors+=1;continue
             try:frame=decode_packet(bytes(data),self.key,self.session)

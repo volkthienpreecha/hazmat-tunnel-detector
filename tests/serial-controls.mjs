@@ -432,7 +432,9 @@ async function testLocalUsbRecoveryClearsHeldControlsWithoutChangingGatewayNonce
     await ack(page,(await request(page,'arm')).seq);await receive(page,rc(true));await page.clock.runFor(100);
     await page.keyboard.down('w');assert.equal((await request(page,'drive')).payload.throttle,.5);
     const from=(await frames(page)).length;
-    await receive(page,{v:1,type:'transport',connected:false});
+    await receive(page,{v:1,type:'transport',connected:false,reason:'http_read'});
+    assert.match(await page.locator('#usb-result').innerText(),/Local browser connection interrupted/,
+      'a browser HTTP failure must not be reported as a proven ESP-NOW or USB hardware failure');
     await receive(page,rc(true));await page.clock.runFor(100);
     assert.equal((await frames(page)).slice(from).some(item=>['arm','drive'].includes(item.action)),false,
       'transport loss must revoke immediately, before old armed telemetry can renew held W');

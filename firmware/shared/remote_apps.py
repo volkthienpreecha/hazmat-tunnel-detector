@@ -10,11 +10,15 @@ from .usb import USBSession,StdioUSB
 from .boards import profile
 
 
+def open_radio(c):
+    try:return EspNowTransport(c)
+    except OSError:return OfflineRadio(c)
+
+
 def restart_peer(c,radio):
     # A fresh nonce is required before clearing the receiver's replay history.
     radio.close()
-    try:replacement=EspNowTransport(c)
-    except OSError:replacement=OfflineRadio(c)
+    replacement=open_radio(c)
     try:
         peer=RadioPeer(replacement,replacement.options['peer_mac'],replacement.options['auth_key'],os.urandom(8))
     except BaseException:
@@ -27,7 +31,7 @@ async def rover_main(config=None):
     c=load_config() if config is None else config
     hardware=None;radio=None
     try:
-        hardware=RoverHardware(c);radio=EspNowTransport(c)
+        hardware=RoverHardware(c);hardware.safe();radio=open_radio(c)
         peer=RadioPeer(radio,radio.options['peer_mac'],radio.options['auth_key'],os.urandom(8))
         node=RoverNode(c,hardware,peer,time.ticks_ms);recovery=RadioRecovery(radio);lost=LinkRecovery();watchdog=machine.WDT(timeout=2000)
         while True:
@@ -55,7 +59,7 @@ async def gateway_main(config=None):
     c=load_config() if config is None else config;validate_gateway(c)
     radio=None;cloud=None
     try:
-        radio=EspNowTransport(c)
+        radio=open_radio(c)
         peer=RadioPeer(radio,radio.options['peer_mac'],radio.options['auth_key'],os.urandom(8))
         session=USBSession(os.urandom(8).hex(),lambda:os.urandom(8).hex())
         endpoint=StdioUSB();gateway=OperatorGateway(peer,session)

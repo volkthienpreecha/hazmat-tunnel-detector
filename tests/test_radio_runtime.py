@@ -39,6 +39,67 @@ class RadioRuntimeTests(unittest.TestCase):
         t.send(b'x');self.assertFalse(raw.sent[2]);t.recv();self.assertEqual(raw.timeout,0)
         self.assertEqual(sta.values['reconnects'],0)
 
+    def test_channel_driver_fault_stops_io_until_transport_is_rebuilt(self):
+        for operation in ('read','change','receive','send'):
+            with self.subTest(operation=operation):
+                sta,ap=WLAN(),WLAN()
+                class Network:
+                    class WLAN:
+                        IF_STA=0;IF_AP=1
+                        def __new__(cls,kind):return sta if kind==0 else ap
+                class Raw:
+                    def active(self,v):pass
+                    def config(self,**kw):pass
+                    def set_pmk(self,v):pass
+                    def add_peer(self,mac,**kw):pass
+                    def send(self,*args):
+                        if operation=='send':raise OSError('send driver failure')
+                        raise AssertionError('faulted radio must not send')
+                    def irecv(self,*args):
+                        if operation=='receive':raise OSError('receive driver failure')
+                        raise AssertionError('faulted radio must not access driver')
+                class ESPN:
+                    MAX_DATA_LEN=250
+                    def ESPNow(self):return Raw()
+                transport=EspNowTransport(rover_config(),Network(),ESPN())
+                def broken_config(*args,**kwargs):raise OSError('channel driver failure')
+                if operation not in ('receive','send'):sta.config=broken_config
+                try:
+                    if operation in ('receive','send'):
+                        with self.assertRaises(OSError):
+                            if operation=='receive':transport.recv()
+                            else:transport.send(b'command')
+                        result=None
+                    else:result=transport.channel if operation=='read' else transport.set_channel(3)
+                except OSError as error:self.fail('channel driver failure escaped safe adapter: '+str(error))
+                if operation=='change':self.assertIs(result,False)
+                else:self.assertIsNone(result)
+                self.assertIsNone(transport.channel)
+                self.assertFalse(transport.set_channel(6));self.assertFalse(transport.send(b'old movement'))
+                with self.assertRaises(OSError):transport.recv()
+
+    def test_receive_failure_after_new_session_cannot_resume_old_transport_authority(self):
+        from firmware.shared.wireless import RadioPeer,encode_packet
+        from test_wireless import KEY,A,B
+        class Raw:
+            queue=[(b'654321',encode_packet('hello',B,A,1,{},KEY))]
+            def irecv(self,timeout):
+                if self.queue:return self.queue.pop(0)
+                raise OSError('failure after session announcement')
+            def send(self,*args):raise AssertionError('failed transport must not send')
+        # Exercise the real adapter and peer with only the external driver faked.
+        transport=EspNowTransport.__new__(EspNowTransport)
+        transport.options=dict(peer_mac=b'654321');transport.sta=WLAN();transport.raw=Raw();transport.faulted=False
+        peer=RadioPeer(transport,b'654321',KEY,A)
+        peer.receiver.accept(dict(v=1,kind='hello',session=b'oldpeer1'.hex(),seq=0,data={}))
+        peer.last_rx=10
+        self.assertEqual(peer.poll(20),[])
+        self.assertIsNone(peer.last_rx);self.assertIsNone(peer.pending)
+        self.assertEqual(peer.receiver.session,B.hex());self.assertEqual(peer.receiver.retired,[b'oldpeer1'.hex()])
+        self.assertIsNone(transport.channel,'existing channel-change safety must revoke cached authority')
+        self.assertFalse(transport.send(b'old intent'))
+        self.assertEqual(peer.poll(30),[],'new-session traffic must wait for a rebuilt transport and nonce')
+
     def test_wifi_never_associates_or_retries_during_operator_control(self):
         sta=WLAN();w=IdleWifi(sta,dict(enabled=True,wifi_ssid='test',wifi_password='testpw'),6)
         for now in (0,1000,16000):w.step(now,operator_online=True)

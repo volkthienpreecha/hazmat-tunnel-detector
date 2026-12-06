@@ -50,6 +50,35 @@ class WirelessTests(unittest.TestCase):
         p.send('stop',{});p.send('disarm',{})
         self.assertEqual(p.pending[0],'stop')
 
+    def test_receive_error_discards_batch_and_freshness_without_resetting_replay_history(self):
+        from firmware.shared.wireless import RadioPeer,encode_packet
+        from firmware.shared.radio import LinkRecovery
+        packet=encode_packet('heartbeat',B,A,1,dict(operator_online=True,permit=4,probe=3),KEY)
+        class Transport:
+            queue=[(b'654321',packet)]
+            def send(self,data):return False
+            def recv(self):
+                if self.queue:return self.queue.pop(0)
+                raise OSError('driver receive failed')
+        p=RadioPeer(Transport(),b'654321',KEY,A)
+        for nonce in ('oldpeer1',B.decode()):
+            p.receiver.accept(dict(v=1,kind='hello',session=nonce.encode().hex(),seq=0,data={}))
+        p.last_rx=10;p.now=10;p.send('drive',dict(throttle=.2,steering=0,permit=4))
+        try:frames=p.poll(20)
+        except OSError as error:self.fail('radio driver error escaped safe polling: '+str(error))
+        self.assertEqual(frames,[],'a partial batch cannot grant authority after receive failure')
+        self.assertIsNone(p.pending);self.assertIsNone(p.last_rx);self.assertEqual(p.errors,1)
+        self.assertEqual(p.receiver.session,B.hex());self.assertEqual(p.receiver.seq,1)
+        self.assertEqual(p.receiver.retired,[b'oldpeer1'.hex()])
+        self.assertFalse(p.receiver.accept(dict(v=1,kind='heartbeat',session=B.hex(),seq=1,data={})))
+        recovery=LinkRecovery()
+        self.assertFalse(recovery.due(20,p.last_rx))
+        for now in (1020,2020):
+            self.assertEqual(p.poll(now),[])
+            self.assertFalse(recovery.due(now,p.last_rx))
+        self.assertEqual(p.poll(3020),[])
+        self.assertTrue(recovery.due(3020,p.last_rx),'repeated faults must not postpone the three-second retry')
+
     def test_radio_peer_handshake_replay_partial_send_expiry_and_wrong_mac(self):
         from firmware.shared.wireless import RadioPeer
         class Medium:

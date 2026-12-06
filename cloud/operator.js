@@ -526,7 +526,10 @@
         item.type==='transport' && item.connected===false) {
       connection.dropQueue();
       resetHandshake();
-      report('Local USB control interrupted. Waiting for the gateway to reconnect.');
+      const messages={http_read:'Local browser connection interrupted. Reconnecting to the gateway.',
+        http_write:'Local command delivery interrupted. Waiting for a fresh gateway handshake.',
+        buffer_overrun:'Local telemetry fell behind. Resuming with fresh data.'};
+      report(messages[item.reason] || 'Local USB control interrupted. Waiting for the gateway to reconnect.');
       render();return;
     }
     if (Array.isArray(item)) item=expandAck(item);

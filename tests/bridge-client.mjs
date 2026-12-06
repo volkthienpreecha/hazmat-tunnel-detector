@@ -4,6 +4,7 @@ import {test} from 'node:test';
 import vm from 'node:vm';
 const source=await readFile('tools/bridge-client.js','utf8');
 const nextTick=()=>new Promise(resolve=>setImmediate(resolve));
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function fixture(bodyPending=false) {
   const calls=[];const pending=[];const sandbox={
     location:{hostname:'127.0.0.1'},window:{},
@@ -93,6 +94,65 @@ test('temporary USB write failure revokes intent and does not replay the frame',
   }finally{if(reader){void reader.cancel();reader.releaseLock()}if(writer){void writer.abort();writer.releaseLock()}f.cleanup();}
 });
 
+test('a failed local HTTP read revokes controls then obtains a fresh session automatically',async()=>{
+  const f=fixture();let reader,writer;
+  try {
+    const port=await f.api.requestPort();await port.open();reader=port.readable.getReader();writer=port.writable.getWriter();
+    f.pending[0].reject(new TypeError('local HTTP request interrupted'));
+    const down=new TextDecoder().decode((await reader.read()).value);
+    assert.match(down,/"reason":"http_read"/,'a local request failure must be attributed separately from USB or radio');
+    await writer.write(new TextEncoder().encode('@HZ1 old-drive\n'));
+    assert.equal(f.calls.filter(c=>c.path==='/bridge/write').length,0,'never replay intent while reconnecting HTTP');
+    await delay(300);
+    assert.equal(f.calls.filter(c=>c.path==='/bridge/session').length,2,'recover an expired HTTP reader without a Connect click');
+    const hello='@HZ1 {"v":1,"type":"hello"}\n';
+    f.pending.at(-1).resolve({ok:true,json:async()=>({cursor:5,lost:false,data:btoa(hello),connected:true,generation:0})});
+    assert.equal(new TextDecoder().decode((await reader.read()).value),hello);
+    assert.equal(f.calls.filter(c=>c.path==='/bridge/disconnect').length,0);
+  }finally{if(reader){await reader.cancel();reader.releaseLock()}if(writer){await writer.abort();writer.releaseLock()}f.cleanup();}
+});
+
+test('read-buffer overrun drops old bytes and resumes at the new cursor with authority revoked',async()=>{
+  const f=fixture();let reader;
+  try {
+    const port=await f.api.requestPort();await port.open();reader=port.readable.getReader();
+    f.pending[0].resolve({ok:true,json:async()=>({cursor:99,lost:true,data:btoa('old partial'),connected:true,generation:0})});
+    assert.match(new TextDecoder().decode((await reader.read()).value),/"reason":"buffer_overrun"/);
+    await nextTick();assert.match(f.pending.at(-1).path,/after=99/);
+    const hello='@HZ1 {"v":1,"type":"hello"}\n';
+    f.pending.at(-1).resolve({ok:true,json:async()=>({cursor:100,lost:false,data:btoa(hello),connected:true,generation:0})});
+    assert.equal(new TextDecoder().decode((await reader.read()).value),hello);
+  }finally{if(reader){await reader.cancel();reader.releaseLock()}f.cleanup();}
+});
+
+test('a timed out write is discarded while telemetry and a fresh handshake can recover',async()=>{
+  const f=fixture();let reader,writer;
+  try {
+    const port=await f.api.requestPort();await port.open();reader=port.readable.getReader();writer=port.writable.getWriter();
+    const writing=writer.write(new TextEncoder().encode('@HZ1 old-drive\n'));
+    await nextTick();f.pending.find(p=>p.path==='/bridge/write').reject(new DOMException('timed out','AbortError'));
+    await writing;
+    assert.match(new TextDecoder().decode((await reader.read()).value),/"reason":"http_write"/);
+    await writer.write(new TextEncoder().encode('@HZ1 another-old-drive\n'));
+    assert.equal(f.calls.filter(c=>c.path==='/bridge/write').length,1);
+    const hello='@HZ1 {"v":1,"type":"hello"}\n';
+    f.pending[0].resolve({ok:true,json:async()=>({cursor:1,lost:false,data:btoa(hello),connected:true,generation:0})});
+    assert.equal(new TextDecoder().decode((await reader.read()).value),hello);
+  }finally{if(reader){await reader.cancel();reader.releaseLock()}if(writer){await writer.abort();writer.releaseLock()}f.cleanup();}
+});
+
+test('closing during HTTP retry cancels recovery without opening another local session',async()=>{
+  const f=fixture();let reader;
+  try {
+    const port=await f.api.requestPort();await port.open();reader=port.readable.getReader();
+    f.pending[0].reject(new TypeError('interrupted'));
+    await reader.read();await reader.cancel();reader.releaseLock();reader=undefined;
+    await port.close();await delay(300);
+    assert.equal(f.calls.filter(c=>c.path==='/bridge/session').length,1);
+    assert.equal(f.calls.filter(c=>c.path==='/bridge/disconnect').length,1);
+  }finally{if(reader){await reader.cancel();reader.releaseLock()}f.cleanup();}
+});
+
 test('actual client and isolated HTTP bridge exchange frames then reject a closed connection',async t=>{
   const {spawn}=await import('node:child_process');
   const {createInterface}=await import('node:readline');
@@ -116,6 +176,10 @@ test('actual client and isolated HTTP bridge exchange frames then reject a close
       }};
     vm.runInNewContext(source,context);
     port=await context.window.HazmatSerialBridge.requestPort();await port.open();
+    assert.equal((await fetch(base+'/bridge/status')).status,403,'diagnostic history requires the bridge token');
+    const health=await(await fetch(base+'/bridge/status',{headers:{'X-Bridge-Token':setup.token}})).json();
+    assert.equal(health.connected,true);assert.equal(health.generation,0);
+    assert.equal(health.counts.serial_errors,0);assert.equal(Object.hasOwn(health,'token'),false);
     reader=port.readable.getReader();writer=port.writable.getWriter();
     const encoder=new TextEncoder(),decoder=new TextDecoder();let buffer='';const latencies=[];
     const message=seq=>({v:1,session:'a'.repeat(16),gateway_session:'b'.repeat(16),seq,action:'heartbeat',payload:{}});

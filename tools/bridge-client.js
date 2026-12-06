@@ -4,14 +4,15 @@
   window.HazmatSerialBridge={async requestPort(){
     const session=await fetch('/bridge/session',{cache:'no-store',signal:AbortSignal.timeout(500)});
     if(!session.ok)throw Error('Local serial bridge unavailable');
-    const setup=await session.json();
+    let setup=await session.json();
     const headers={'X-Bridge-Token':setup.token};
     if(setup.connection)headers['X-Bridge-Connection']=setup.connection;
     let cursor=setup.cursor,closed=false,controller,closing,generation=setup.generation,usbDown=false;
-    const revoke=()=>{
+    let retryTimer,retryResolve;
+    const revoke=(reason='serial')=>{
       if(!usbDown && controller){
         // Leading newline also discards a partial line from the old USB handle.
-        const line='\n@HZ1 {"v":1,"type":"transport","connected":false}\n';
+        const line='\n@HZ1 '+JSON.stringify({v:1,type:'transport',connected:false,reason})+'\n';
         controller.enqueue(Uint8Array.from(line,c=>c.charCodeAt(0)));
       }
       usbDown=true;
@@ -34,6 +35,7 @@
     const close=()=>{
       if(closing)return closing;
       closed=true;
+      clearTimeout(retryTimer);retryResolve?.();
       for(const abort of inflight)abort.abort();
       try{controller?.close()}catch{}
       // This revocation has its own bounded request: it must still be sent
@@ -42,30 +44,53 @@
         .then(()=>{}).catch(()=>{});
       return closing;
     };
+    const pause=ms=>new Promise(resolve=>{retryResolve=resolve;retryTimer=setTimeout(resolve,ms)});
+    const refresh=async()=>{
+      const next=await fetchRequest('/bridge/session',{cache:'no-store'});
+      if(closed)return;
+      setup=next;headers['X-Bridge-Token']=next.token;
+      if(next.connection)headers['X-Bridge-Connection']=next.connection;
+      else delete headers['X-Bridge-Connection'];
+      cursor=next.cursor;generation=next.generation;
+    };
     const port={async open(){
       if(closed)throw Error('Local serial bridge closed');
       port.readable=new ReadableStream({start(c){controller=c;void(async()=>{
+        let retry=250,refreshNeeded=false;
         try{while(!closed){
+          try{
+          if(refreshNeeded){await refresh();if(closed)break;refreshNeeded=false;}
           const path='/bridge/read?after='+cursor+(setup.connection?'&wait=100':'');
           const value=await fetchRequest(path,{headers,cache:'no-store'});if(closed)break;
           const nextGeneration=Number.isSafeInteger(value.generation)?value.generation:undefined;
           const changed=generation!==undefined && nextGeneration!==undefined && generation!==nextGeneration;
           if(changed || value.connected===false)revoke();
-          if(value.lost && !changed && value.connected!==false)throw Error('Local serial data lost');
+          if(value.lost && !changed && value.connected!==false)revoke('buffer_overrun');
           if(nextGeneration!==undefined)generation=nextGeneration;
           cursor=value.cursor;
           if(value.connected===true)usbDown=false;
-          if(value.data){const bytes=Uint8Array.from(atob(value.data),c=>c.charCodeAt(0));c.enqueue(bytes)}
+          if(value.data && !value.lost){const bytes=Uint8Array.from(atob(value.data),c=>c.charCodeAt(0));c.enqueue(bytes)}
+          retry=250;
           // Older bridge processes do not support long polls. Avoid spinning
           // on empty responses while a user upgrades/restarts the server.
           if(!setup.connection)await new Promise(resolve=>setTimeout(resolve,30));
+          }catch(error){
+            if(closed)break;
+            // HTTP transport can fail while both ESP32s remain healthy. Revoke
+            // intent, acquire a new reader and await a fresh gateway handshake.
+            revoke('http_read');refreshNeeded=true;
+            await pause(retry);retry=Math.min(retry*2,2000);
+          }
         }}catch(error){if(!closed)c.error(error)}
       })()},cancel:close});
       port.writable=new WritableStream({async write(bytes){
         if(usbDown)return; // Discard old intent; only a fresh handshake may resume.
         let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);
         try{await request('/bridge/write',{data:btoa(binary)});}
-        catch(error){if(error.status===503)revoke();else throw error;}
+        catch(error){
+          if([400,403,503].includes(error.status) || error.name==='AbortError' || error instanceof TypeError)revoke('http_write');
+          else throw error;
+        }
       },abort:close});
     },async setSignals(){},close};
     return port;

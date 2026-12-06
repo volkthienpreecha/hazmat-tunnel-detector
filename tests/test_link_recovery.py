@@ -60,10 +60,14 @@ class LinkRecoveryTests(unittest.TestCase):
         self.assertFalse(transport.send(b'old movement'))
         self.assertIsNone(peer.last_rx)
 
+    def test_invalid_pairing_configuration_does_not_enter_offline_retry(self):
+        c=rover_config();c['radio']['channel']=12
+        with self.assertRaises(ValueError):remote_apps.open_radio(c)
+
     def test_production_loops_recover_without_actuation_and_keep_watchdog(self):
         self.assertTrue(hasattr(radio,'LinkRecovery'),'runtime recovery policy is missing')
         class EndLoop(Exception):pass
-        for role,fail in ((role,fail) for role in ('gateway','rover') for fail in (False,True)):
+        for role,fail in ((role,fail) for role in ('gateway','rover') for fail in (False,True,'startup')):
             with self.subTest(role=role,failed_reinitialization=fail):
                 clock=SimpleNamespace(now=0);transports=[];offered=[];feeds=[];attempts=[];endpoints=[];watchdog_ticks=[]
                 class Transport:
@@ -82,10 +86,10 @@ class LinkRecoveryTests(unittest.TestCase):
                     def flush(self):pass
                 async def sleep(ms):
                     clock.now+=1000
-                    if clock.now>=(11000 if fail else 5000):raise EndLoop()
+                    if clock.now>=(11000 if fail is True else 5000):raise EndLoop()
                 def make_radio(c):
                     attempts.append(clock.now)
-                    if fail and len(attempts)==2:raise OSError('temporary driver failure')
+                    if (fail is True and len(attempts)==2) or (fail=='startup' and len(attempts)==1):raise OSError('temporary driver failure')
                     return Transport(c)
                 hardware=Sensors();hardware.c=rover_config()
                 c=rover_config();c.update(role=role,motion_mode='manual_rc')
@@ -98,16 +102,18 @@ class LinkRecoveryTests(unittest.TestCase):
                      patch.object(remote_apps,'EspNowTransport',make_radio), \
                      patch.object(remote_apps,'StdioUSB',Endpoint), \
                      patch.object(remote_apps,'RoverHardware',return_value=hardware):
-                    with self.assertRaises(EndLoop):asyncio.run(entry(c))
-                self.assertEqual(len(transports),2,'three seconds offline must restart the live runtime')
-                self.assertEqual(attempts,[0,3000,9000] if fail else [0,3000])
+                    try:
+                        with self.assertRaises(EndLoop):asyncio.run(entry(c))
+                    except OSError as error:self.fail('driver failure must leave the safe runtime alive: '+str(error))
+                self.assertEqual(len(transports),1 if fail=='startup' else 2,'three seconds offline must restart the live runtime')
+                self.assertEqual(attempts,[0,3000,9000] if fail is True else [0,3000])
                 self.assertTrue(all(t.closed for t in transports))
                 self.assertEqual(feeds,[2000])
-                self.assertEqual(watchdog_ticks,list(range(0,11000 if fail else 5000,1000)))
+                self.assertEqual(watchdog_ticks,list(range(0,11000 if fail is True else 5000,1000)))
                 if role=='gateway':
                     self.assertEqual(len(endpoints),1,'radio recovery must keep the same USB endpoint')
                     sessions={m['gateway_session'] for m in offered if m['type']=='hello'}
-                    self.assertEqual(len(sessions),3 if fail else 2,'browser must discard the previous control session')
+                    self.assertEqual(len(sessions),3 if fail is True else 2,'browser must discard the previous control session')
                 else:
                     self.assertTrue(hardware.applied)
                     self.assertTrue(all(not state['armed'] and state['throttle']==0 for state,fan in hardware.applied))
