@@ -27,9 +27,12 @@ class OperatorGateway:
                 fan_test=action=='fan' and remote.get('bench') is True and remote.get('fan_installed') is True and remote.get('sensor_status',{}).get('fan',{}).get('state')=='commanded_only'
                 if not self._fresh(now) or (remote.get('bench',True) and not fan_test):
                     self.usb.ack(request,False,'rejected','fresh non-bench rover required');continue
-                if action in ('arm','drive','inspect','reset') and self.remote['hazard']!='normal':
+                manual_rc=remote.get('motion',{}).get('motion_mode')=='manual_rc'
+                if action in ('arm','drive','inspect','reset') and not manual_rc and self.remote['hazard']!='normal':
                     self.usb.ack(request,False,'rejected','normal local hazard state required');continue
                 if action=='inspect':
+                    if manual_rc:
+                        self.usb.ack(request,False,'rejected','manual RC mode');continue
                     try:timing_request(payload,self.remote['motion']['demo_timing'],self.remote['motion']['retreat_enabled'])
                     except (ValueError,KeyError):self.usb.ack(request,False,'rejected','invalid timing or return permission');continue
             if len(self.pending)>=8 and action not in ('stop','disarm'):

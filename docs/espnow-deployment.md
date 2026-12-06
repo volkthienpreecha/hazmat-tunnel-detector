@@ -109,7 +109,8 @@ For local control, open the localhost dashboard served by the serial bridge belo
 then click **Connect USB gateway**. The Vercel page remains optional for cloud
 monitoring or direct Web Serial use. Select the external gateway for Web Serial.
 The manual view contains arrows/WASD, fan controls and one emergency-stop control.
-Click an arrow for an explicit half-second action, or hold a direction key to
+Click a forward/back arrow for a half-second action or a steering arrow for a
+two-second turn, or hold a direction key to
 request continuous control until release. Arming is handled internally. A queued
 USB reply is distinct from a rover acknowledgment: movement begins only after
 the accepted rover arm reply and fresh armed telemetry. Click duration starts
@@ -137,14 +138,21 @@ stopping and electrical capacity before unrestricted operation.
 Steering uses the configured `servo_min_us` / `servo_max_us` endpoints at 50 Hz.
 A nominal 45° target is not a measured angle: the actual servo/linkage response
 requires calibration and a clear mechanical range. Previously verified attached
-endpoints were 1400–1600µs; the requested wider 1000–2000µs test profile remains
-physically unverified. Hold briefly and release if it binds or reaches a stop.
+endpoints were 1400–1600µs. The current private setting is 1200/1500/1800µs;
+the operator reported a good response to the two-second 1800µs test. This does
+not establish a measured 45° angle. Release if it binds or reaches a stop.
 The current private test profile was enabled only after the operator explicitly
 authorized overriding the earlier pre-verification confirmation rule. Its saved
 confirmation flags express that test authorization; they are not evidence of
 measured steering angles, verified stall current or physical stopping under load.
-It starts disarmed and uses a 60-second startup gas warmup; the fan may run
-automatically while warming or when an environmental alarm is active.
+It starts disarmed. The current operator-requested RC profile selects
+`motion_mode: "manual_rc"`. Temperature, gas and distance remain monitored and
+displayed, but their readings, startup warmup, faults and hazard classifications
+do not gate manual steering or propulsion. Fan control is manual in RC mode,
+starts OFF, and clears on stop, disarm or control-link loss. Automatic inspection
+is unavailable in this mode. The public/default `hazard_range_guarded` profile
+retains environmental/range interlocks and automatic ventilation; RC mode must
+be selected explicitly in the private rover configuration.
 Keyboard focus inside a trend chart navigates samples without driving;
 Space/Escape still triggers emergency stop.
 Space/Escape or the emergency-stop button latches stop. The same button then

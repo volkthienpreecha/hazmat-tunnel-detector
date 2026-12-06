@@ -174,17 +174,19 @@
   const radioFresh = () => usbFresh() && state.radio_connected && wirelessAge() <= freshMs &&
     bootId(state.rover_session) && integer(state.channel,1,11) && state.rover !== null;
   const motion = () => state?.rover?.motion;
+  const manualRc = () => motion()?.motion_mode==='manual_rc';
+  const controlModes = ['sensor_guarded','timed_demo','hazard_range_guarded','manual_rc'];
   const fanTest = () => state?.bench===true && state.rover?.fan_installed===true &&
     typeof state.rover.fan==='boolean' && state.rover.sensor_status?.fan?.state==='commanded_only';
-  const fanLabel = payload => fanTest() ? (payload.on?'Fan test on':'Fan test off') : (payload.on?'Force fan on':'Automatic fan mode');
+  const fanLabel = payload => fanTest() ? (payload.on?'Fan test on':'Fan test off') : manualRc() ? (payload.on?'Fan on':'Fan off') : (payload.on?'Force fan on':'Automatic fan mode');
   const rangeReady = () => {
     const sensor = state?.rover?.sensors;
     return sensor?.distance_valid === true && number(sensor.distance_cm,2,450) &&
       integer(sensor.distance_age_ms,0,freshMs) && sensor.distance_age_ms+clock()-stateAt <= freshMs;
   };
-  const healthyLink = () => portState==='open' && active() && radioFresh() && state.bench===false && rangeReady() &&
-    ['sensor_guarded','timed_demo','hazard_range_guarded'].includes(motion()?.motion_mode);
-  const healthy = () => healthyLink() && state.rover.hazard==='normal';
+  const healthyLink = () => portState==='open' && active() && radioFresh() && state.bench===false && (manualRc() || rangeReady()) &&
+    controlModes.includes(motion()?.motion_mode);
+  const healthy = () => healthyLink() && (manualRc() || state.rover.hazard==='normal');
   const driveReady = () => healthy() && arm?.accepted && arm.observed && !stopRequested &&
     motion().armed===true && motion().latched===false && motion().phase==='manual' &&
     number(motion().manual_throttle_limit,.001,1);
@@ -203,14 +205,14 @@
     if (state.bench===true) return fanTest()
       ? 'Driving locked by rover: fan-only mode. Propulsion is disabled.'
       : 'Driving locked by rover: stationary bench mode. Propulsion is disabled.';
-    if (!rangeReady()) return 'Driving requires a fresh, valid distance reading.';
-    if (!['sensor_guarded','timed_demo','hazard_range_guarded'].includes(motion()?.motion_mode))
+    if (!manualRc() && !rangeReady()) return 'Driving requires a fresh, valid distance reading.';
+    if (!controlModes.includes(motion()?.motion_mode))
       return 'Driving is unavailable in the rover’s current control mode.';
     if (stopRequested || motion().latched===true) return 'Stopped. Use Resume controls when clear.';
-    if (state.rover.hazard!=='normal') return 'Driving blocked by hazard status: '+title(state.rover.hazard)+'.';
+    if (!manualRc() && state.rover.hazard!=='normal') return 'Driving blocked by hazard status: '+title(state.rover.hazard)+'.';
     if (demoActive()) return 'Inspection in progress. Manual driving is unavailable.';
     if (arm && (!arm.accepted || !arm.observed)) return 'Preparing controls…';
-    if (driveReady() || canArm()) return 'Click an arrow for ½ second, or hold WASD. Release keys to stop.';
+    if (driveReady() || canArm()) return 'Click a direction, or hold WASD. Release keys to stop.';
     return 'Waiting for the rover to disarm before granting new driving authority.';
   }
 
@@ -432,11 +434,12 @@
   function expandState(item) {
     if (!Object.hasOwn(item,'rover_compact')) return item;
     const a=item.rover_compact;
-    if (!Array.isArray(a) || a.length!==16 || !Array.isArray(a[11]) || a[11].length!==8 || !Array.isArray(a[12]) || ![16,17].includes(a[12].length)) return null;
+    if (!Array.isArray(a) || a.length!==16 || !Array.isArray(a[11]) || a[11].length!==8 || !Array.isArray(a[12]) || ![16,17,18].includes(a[12].length)) return null;
     const m=a[12];
-    const manualLimit=m.length===17?m[16]:.2;
+    const manualLimit=m.length>=17?m[16]:.2;
     if (!number(manualLimit,.01,.5)) return null;
     const bit=value=>Number.isInteger(value) && (value===0 || value===1);
+    if (m.length===18 && !bit(m[17])) return null;
     if (![a[6],a[7],a[8],a[9],a[10]===null?0:a[10],a[15],m[0],m[1],m[6],m[14],m[15]].every(bit) ||
         typeof item.bench!=='boolean' || (a[15]===1)!==item.bench ||
         !integer(a[0],0,5) || !integer(m[4],0,6) || !integer(m[5],0,29) ||
@@ -451,7 +454,7 @@
       fan_installed:a[7]===1,fan_requested:a[8]===1,fan_override:a[9]===1,fan:a[10]===null?null:a[10]===1,
       sensor_status,permit:a[13],probe:a[14],bench:a[15]===1,
       motion:{armed:m[0]===1,latched:m[1]===1,throttle:m[2],steering:m[3],phase:phases[m[4]],reason:'',
-        retreat_enabled:m[6]===1,phase_remaining_ms:m[7],motion_mode:'hazard_range_guarded',manual_throttle_limit:manualLimit,
+        retreat_enabled:m[6]===1,phase_remaining_ms:m[7],motion_mode:m.length===18 && m[17]===1?'manual_rc':'hazard_range_guarded',manual_throttle_limit:manualLimit,
         demo_timing:{forward_ms:m[8],dwell_ms:m[9],max_forward_ms:m[10],max_dwell_ms:m[11]},
         demo_run:{forward_ms:m[12],dwell_ms:m[13],return_enabled:m[14]===1},outputs_enabled:m[15]===1}}};
   }
@@ -529,7 +532,8 @@
       focused=document.hasFocus();
       event.preventDefault();
       if (held) release();
-      hold(button,'click',500);
+      const steering=button.dataset.direction==='left' || button.dataset.direction==='right';
+      hold(button,'click',steering?2000:500);
     });
   }
 
@@ -610,8 +614,8 @@
       ? Math.round(rover.motion.manual_throttle_limit*100)+'% throttle cap' : 'Waiting for rover speed limit');
     if ($('drive-reason')) setText($('drive-reason'),driveReason());
     $('fan-on').disabled = $('fan-auto').disabled = !canFan();
-    setText($('fan-on'),fanTest()?'Test fan on · 5 s':'Force fan on');
-    setText($('fan-auto'),fanTest()?'Fan off':'Return fan to automatic');
+    setText($('fan-on'),fanTest()?'Test fan on · 5 s':manualRc()?'Fan on':'Force fan on');
+    setText($('fan-auto'),fanTest() || manualRc()?'Fan off':'Return fan to automatic');
     setText($('fan-status'),!rover ? 'Waiting for local fan telemetry.' : fanTest() ?
       'Fan-only bench · Output '+(rover.fan?'on':'off')+'. Stops within 5 s or on link loss. Propulsion disabled.' :
       !rover.fan_installed ? 'Fan unavailable.' : typeof rover.fan!=='boolean' ? 'Fan output unavailable.' : rover.fan ? 'Fan output on.' : 'Fan output off.');

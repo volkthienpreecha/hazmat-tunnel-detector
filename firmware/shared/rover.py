@@ -12,6 +12,7 @@ EXPECTED=(5,6,9,11,12,16,17,18,8,14,15,37)
 
 def validate_rover(c):
     if c.get('role')!='rover' or c.get('rover_mode') not in ('bench','fan_test','production'):raise ValueError('select rover mode')
+    if c.get('motion_mode','hazard_range_guarded') not in ('hazard_range_guarded','manual_rc'):raise ValueError('select rover motion mode')
     validate_pins(c,PINS);validate_display(c);radio_options(c)
     pins=c['pins']
     if set(pins)!=set(PINS) or any(pins[name]!=gpio for name,gpio in zip(PINS,EXPECTED)):
@@ -31,11 +32,14 @@ def validate_rover(c):
             for key in ('fan_installed','fan_powered','fan_test_confirmed'):
                 if c.get(key) is not True:raise ValueError('fan-only physical confirmation required: '+key)
     else:
-        for key in ('hardware_confirmed','standby_hardwired_confirmed','range_guard_confirmed','gas_powered','fan_installed'):
+        required=('hardware_confirmed','standby_hardwired_confirmed')
+        if c.get('motion_mode')!='manual_rc':required+=('range_guard_confirmed','gas_powered','fan_installed')
+        for key in required:
             if c.get(key) is not True:raise ValueError('physical confirmation required: '+key)
         if type(c.get('fan_active_high')) is not bool:raise ValueError('confirm fan polarity')
-        if not number(c.get('gas_adc_scale'),.1,100) or not number(c.get('gas_warmup_ms'),0,86400000):raise ValueError('calibrate gas scale/warmup')
-        gas_thresholds(c)
+        if c.get('motion_mode')!='manual_rc':
+            if not number(c.get('gas_adc_scale'),.1,100) or not number(c.get('gas_warmup_ms'),0,86400000):raise ValueError('calibrate gas scale/warmup')
+            gas_thresholds(c)
 
 
 class RoverHardware:
@@ -47,7 +51,7 @@ class RoverHardware:
         self.motors=self.servo=self.fan=self.reader=None
         try:
             if not self.bench:
-                self.motors=MotorBank(c,machine);self.servo=ServoOutput(c,machine);self.fan=FanOutput(c,machine);self.fan.set(True)
+                self.motors=MotorBank(c,machine);self.servo=ServoOutput(c,machine);self.fan=FanOutput(c,machine);self.fan.set(c.get('motion_mode')!='manual_rc')
             elif self.fan_test:
                 self.fan=FanOutput(c,machine);self.fan.set(False)
             if not self.bench or c.get('diagnostic_confirmed') is True:
@@ -77,7 +81,7 @@ class RoverHardware:
             try:self.servo.off()
             except Exception:pass
         if self.fan is not None:
-            try:self.fan.set(False if self.fan_test else True)
+            try:self.fan.set(not (self.fan_test or self.c.get('motion_mode')=='manual_rc'))
             except Exception:pass
         if self.reader is not None:self.reader.safe()
 
@@ -85,18 +89,28 @@ class RoverHardware:
 class RoverNode:
     def __init__(self,c,hardware,peer):
         self.c,self.hardware,self.peer=c,hardware,peer;self.bench=hardware.bench;self.fan_test=c.get('rover_mode')=='fan_test'
+        self.manual_rc=c.get('motion_mode','hazard_range_guarded')=='manual_rc'
         self.motion=Motion(c.get('allow_clear_path_retreat',False),c.get('inspection_ms',5000),c.get('turnaround_ms',500),
-                           c.get('safety'),'hazard_range_guarded',c.get('demo_timing'))
+                           c.get('safety'),c.get('motion_mode','hazard_range_guarded'),c.get('demo_timing'))
         self.motion.manual_limit=c.get('manual_throttle_limit',.2)
-        warning,danger=(30000,45000) if self.bench and c.get('gas_warning_raw') is None and c.get('gas_danger_raw') is None else gas_thresholds(c)
+        try:warning,danger=(30000,45000) if self.bench and c.get('gas_warning_raw') is None and c.get('gas_danger_raw') is None else gas_thresholds(c)
+        except ValueError:
+            if not self.manual_rc:raise
+            warning,danger=30000,45000
         temp_warning,temp_danger=temperature_thresholds(c)
-        self.hazard=Hazard(0 if self.bench else c.get('gas_warmup_ms',60000),warning,danger,temp_warning,temp_danger)
+        warmup=c.get('gas_warmup_ms',60000)
+        if self.manual_rc and not number(warmup,0,86400000):warmup=60000
+        self.hazard=Hazard(0 if self.bench else warmup,warning,danger,temp_warning,temp_danger)
         self.local={};self.last_sample=None;self.last_send=None;self.operator_at=None;self.drive_at=None
         self.permits={};self.next_permit=0;self.probe=0;self.responses=[];self.fan_override=False;self.fan_at=None
         self.channel=getattr(peer.transport,'channel',None)
 
-    def _stop_test_fan(self):
-        if self.fan_test:self.fan_override=False;self.fan_at=None
+    def _stop_manual_fan(self):
+        if self.fan_test or self.manual_rc:self.fan_override=False;self.fan_at=None
+
+    def _fan(self):
+        if self.fan_test or self.manual_rc:return self.fan_override
+        return None if self.bench else self.hazard.fan or self.fan_override
 
     def _permit(self,value,now):
         at=self.permits.get(value) if type(value) is int else None
@@ -117,8 +131,8 @@ class RoverNode:
             if type(value.get('age_ms')) is int and age is not None:statuses[key]['age_ms']=value['age_ms']+age
         if self.fan_test:statuses['fan']=dict(state='commanded_only',age_ms=None)
         return dict(hazard=self.hazard.level,temperature_c=local.get('temperature_c'),gas_raw=local.get('gas_raw'),
-                    gas_uv=local.get('gas_uv'),fan_installed=self.c.get('fan_installed',False),fan_requested=False if self.fan_test else self.hazard.fan,
-                    fan_override=self.fan_override,fan=self.fan_override if self.fan_test else None if self.bench else self.hazard.fan or self.fan_override,
+                    gas_uv=local.get('gas_uv'),fan_installed=self.c.get('fan_installed',False),fan_requested=False if self.fan_test or self.manual_rc else self.hazard.fan,
+                    fan_override=self.fan_override,fan=self._fan(),
                     sensor_status=statuses,sensors=dict(distance_cm=local.get('distance_cm') if valid else None,distance_valid=valid,distance_age_ms=distance_age),
                     motion=self._snapshot(),permit=permit,probe=self.probe,bench=self.bench)
 
@@ -126,10 +140,10 @@ class RoverNode:
         m=self.motion;peer=self.peer
         channel=getattr(peer.transport,'channel',None)
         if channel!=self.channel:
-            m.halt('radio channel changed');self._stop_test_fan();self.operator_at=None;self.drive_at=None;peer.invalidate();self.channel=channel
+            m.halt('radio channel changed');self._stop_manual_fan();self.operator_at=None;self.drive_at=None;peer.invalidate();self.channel=channel
         commands=[]
         for frame,changed in peer.poll(now):
-            if changed:m.halt('peer restarted');self._stop_test_fan();self.operator_at=None;self.drive_at=None;self.responses=[]
+            if changed:m.halt('peer restarted');self._stop_manual_fan();self.operator_at=None;self.drive_at=None;self.responses=[]
             if frame['kind']=='heartbeat':
                 data=frame['data'];self.probe=data['probe'];at=self._permit(data.get('permit'),now)
                 if data.get('operator_online') is True and at is not None:self.operator_at=at;m.heartbeat(now)
@@ -142,24 +156,25 @@ class RoverNode:
             self.last_sample=now;self.hazard.update(now,self.local.get('gas_raw'),self.local.get('temperature_c'))
         operator=self.operator_at is not None and elapsed(now,self.operator_at)<250
         current=self.state(now)
-        inputs=dict(current['sensors'],ready=operator and bool(self.local) and not self.bench,hazard=current['hazard'])
+        inputs=dict(current['sensors'],ready=operator and (self.manual_rc or bool(self.local)) and not self.bench,hazard=current['hazard'])
+        if m.phase=='manual' and self.drive_at is not None and elapsed(now,self.drive_at)>=450:m.halt('command expired');self._stop_manual_fan()
         m.update(now,inputs)
-        if not operator:m.halt('USB lease expired');self._stop_test_fan()
-        if m.phase=='manual' and self.drive_at is not None and elapsed(now,self.drive_at)>=450:m.halt('command expired')
+        if not operator:m.halt('USB lease expired');self._stop_manual_fan()
         if not m.armed:self.drive_at=None
         replies=[]
         for frame in commands:
             kind,data=frame['kind'],frame['data'];at=self._permit(data.get('permit'),now);ok=False
-            if kind=='stop':ok=m.command(now,'stop',{});self._stop_test_fan();self.drive_at=None
-            elif kind=='disarm':m.halt('disarmed');self._stop_test_fan();self.drive_at=None;ok=True
+            if kind=='stop':ok=m.command(now,'stop',{});self._stop_manual_fan();self.drive_at=None
+            elif kind=='disarm':m.halt('disarmed');self._stop_manual_fan();self.drive_at=None;ok=True
             elif kind=='fan' and self.fan_test and at is not None and operator and (not m.latched or not data['on']):
                 if data['on']:
                     if not self.fan_override:self.fan_at=now
                     self.fan_override=True
-                else:self._stop_test_fan()
+                else:self._stop_manual_fan()
                 ok=True
             elif at is not None and not self.bench and operator:
-                if kind=='fan':self.fan_override=data['on'];ok=True
+                if kind=='fan':
+                    if not self.manual_rc or not m.latched or not data['on']:self.fan_override=data['on'];ok=True
                 else:
                     payload={k:v for k,v in data.items() if k!='permit'}
                     ok=m.command(now,kind,payload)
@@ -169,8 +184,8 @@ class RoverNode:
         m.update(now,inputs)
         if self.bench:m.halt('hardware disabled')
         if not m.armed:self.drive_at=None
-        if self.fan_test and (m.latched or self.fan_at is None or elapsed(now,self.fan_at)>=5000):self._stop_test_fan()
-        self.hardware.apply(self._snapshot(),self.fan_override if self.fan_test else self.hazard.fan or self.fan_override)
+        if self.fan_test and (m.latched or self.fan_at is None or elapsed(now,self.fan_at)>=5000):self._stop_manual_fan()
+        self.hardware.apply(self._snapshot(),self._fan())
         for seq,accepted in replies:
             if len(self.responses)<8:self.responses.append(dict(seq=seq,accepted=accepted,motion=self._snapshot()))
         if self.responses and peer.send('ack',self.responses[0]) is not None:self.responses.pop(0)

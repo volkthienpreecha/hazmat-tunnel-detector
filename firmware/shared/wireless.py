@@ -74,14 +74,14 @@ def _motion(m):
             int(m.get('retreat_enabled') is True),m.get('phase_remaining_ms',0),
             p.get('forward_ms',8000),p.get('dwell_ms',5000),p.get('max_forward_ms',10000),p.get('max_dwell_ms',30000),
             r.get('forward_ms',8000),r.get('dwell_ms',5000),int(r.get('return_enabled') is True),int(m.get('outputs_enabled') is True),
-            _float(m.get('manual_throttle_limit',.2),.01,.5)]
+            _float(m.get('manual_throttle_limit',.2),.01,.5),int(m.get('motion_mode')=='manual_rc')]
 
 
 def _unmotion(a):
-    if not isinstance(a,list) or len(a) not in (16,17):raise ValueError('invalid motion')
+    if not isinstance(a,list) or len(a) not in (16,17,18):raise ValueError('invalid motion')
     m=dict(armed=_flag(a[0]),latched=_flag(a[1]),throttle=_float(a[2],-.5,.5),steering=_float(a[3],-1,1),
            phase=_enum(PHASES,a[4]),reason=_enum(REASONS,a[5]),retreat_enabled=_flag(a[6]),
-           phase_remaining_ms=_integer(a[7],0,120000),motion_mode='hazard_range_guarded',manual_throttle_limit=.2 if len(a)==16 else _float(a[16],.01,.5),
+           phase_remaining_ms=_integer(a[7],0,120000),motion_mode='manual_rc' if len(a)==18 and _flag(a[17]) else 'hazard_range_guarded',manual_throttle_limit=.2 if len(a)==16 else _float(a[16],.01,.5),
            demo_timing=dict(forward_ms=_integer(a[8],100,120000),dwell_ms=_integer(a[9],100,30000),
                             max_forward_ms=_integer(a[10],100,120000),max_dwell_ms=_integer(a[11],100,30000)),
            demo_run=dict(forward_ms=_integer(a[12],1,120000),dwell_ms=_integer(a[13],100,30000),return_enabled=_flag(a[14])),

@@ -182,6 +182,8 @@ async function testIndependentDriveSteeringAndPointer(browser) {
     }
     const left=page.getByRole('button',{name:'Steer left',exact:true});await left.click();
     assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:-1});
+    for(let n=0;n<5;n++){await page.clock.runFor(300);await receive(page,armedSnapshot({}, {}, {manual_throttle_limit:.5}));}
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:-1},'steering click holds the working position for two seconds');
     await page.clock.runFor(300);await receive(page,armedSnapshot({}, {}, {manual_throttle_limit:.5}));await page.clock.runFor(300);
     assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0});
     assert.match(await page.locator('#usb-throttle-limit').textContent(),/50%/);
@@ -296,7 +298,39 @@ async function testFanBenchRemainsIsolated(browser) {
   }finally{await page.close();}
 }
 
+async function testManualRcIgnoresSensorsButRequiresLiveControl(browser) {
+  const {page,errors}=await openConsole(browser);
+  const rc = (armed=false,latched=false)=>snapshot({}, {
+    hazard:'danger',temperature_c:null,gas_raw:null,
+    sensors:{distance_cm:null,distance_valid:false,distance_age_ms:null}
+  },{motion_mode:'manual_rc',manual_throttle_limit:.5,armed,latched,phase:armed?'manual':'idle'});
+  try {
+    await handshake(page,'native',rc());
+    await page.getByRole('button',{name:'Steer right',exact:true}).click();
+    const proposed=await request(page,'arm');await ack(page,proposed.seq);
+    await receive(page,rc(true));await page.clock.runFor(100);
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:1});
+    const compact={...fixture,rover_compact:[5,null,null,null,null,null,0,1,0,0,0,[3,null,3,null,3,null,8,null],
+      [1,0,0,1,1,0,0,0,8000,5000,10000,30000,8000,5000,0,1,.5,1],0,0,0]};delete compact.rover;
+    for(let i=0;i<20;i++){await receive(page,compact);await page.clock.runFor(100);}
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0},'steering click centres after two seconds');
+    await page.keyboard.down('w');
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:.5,steering:0});
+    await page.keyboard.up('w');assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0});
+    await page.getByRole('button',{name:'Fan off',exact:true}).click();
+    assert.deepEqual((await request(page,'fan')).payload,{on:false});
+    await receive(page,rc(true,true));const offset=(await frames(page)).length;
+    await page.keyboard.press('a');assert.equal((await frames(page)).slice(offset).some(x=>x.action==='arm'||x.action==='drive'),false,'estop remains latched');
+    await receive(page,rc());await page.clock.runFor(600);const stale=(await frames(page)).length;
+    await page.keyboard.press('w');assert.equal((await frames(page)).slice(stale).some(x=>x.action==='arm'||x.action==='drive'),false,'link loss still blocks driving');
+    compact.rover_compact[12][17]=2;await receive(page,compact);
+    assert.match(await page.locator('#usb-drive-reason').textContent(),/stale/i,'invalid mode flag cannot refresh authority');
+    assert.deepEqual(errors,[]);
+  }finally{await page.close();}
+}
+
 export async function runSerialControlTests(browser) {
+  await testManualRcIgnoresSensorsButRequiresLiveControl(browser);
   await testSingleClickArmsPulsesAndStops(browser);
   await testHeldGestureArmsOnlyAfterBothConfirmations(browser);
   await testReleaseDuringArmingNeverStartsLater(browser);
