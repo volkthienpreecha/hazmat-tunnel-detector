@@ -15,7 +15,7 @@ class RemotePackagingTests(unittest.TestCase):
                 c=json.loads((dest/'config.example.json').read_text());self.assertEqual(c['role'],role)
                 self.assertFalse(c['hardware_confirmed']);self.assertFalse(c['bench_confirmed'])
                 if role=='rover':
-                    self.assertEqual(c['pins']['servo'],35);self.assertEqual(c['pins']['fan'],9)
+                    self.assertEqual(c['pins']['servo'],37);self.assertEqual(c['pins']['fan'],9)
                     self.assertIs(c['display']['enabled'],False)
                     self.assertEqual(c['motor_layout'],'dual_channel');self.assertEqual(c['motor_standby_mode'],'hardwired_high')
                     self.assertEqual([c['pins'][k] for k in ('motor_left_pwm','motor_left_a','motor_left_b','motor_right_pwm','motor_right_a','motor_right_b')],[16,17,18,8,14,15])

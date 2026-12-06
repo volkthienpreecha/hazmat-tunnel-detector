@@ -7,7 +7,7 @@ from .diagnostics import HazardSensors
 from .radio import radio_options
 
 PINS=('gas_adc','temp_onewire','fan','trig','echo','motor_left_pwm','motor_left_a','motor_left_b','motor_right_pwm','motor_right_a','motor_right_b','servo')
-EXPECTED=(5,6,9,11,12,16,17,18,8,14,15,35)
+EXPECTED=(5,6,9,11,12,16,17,18,8,14,15,37)
 
 
 def validate_rover(c):
@@ -15,7 +15,7 @@ def validate_rover(c):
     validate_pins(c,PINS);validate_display(c);radio_options(c)
     pins=c['pins']
     if set(pins)!=set(PINS) or any(pins[name]!=gpio for name,gpio in zip(PINS,EXPECTED)):
-        raise ValueError('verify rover sensors5/6/9/11/12, motorA16/17/18, motorB8/14/15, servo35')
+        raise ValueError('verify rover sensors5/6/9/11/12, motorA16/17/18, motorB8/14/15, servo37')
     if c.get('motor_driver')!='TB6612FNG' or c.get('motor_layout')!='dual_channel' or c.get('motor_standby_mode')!='hardwired_high':
         raise ValueError('combined rover requires dual-channel TB6612 with STBY tied to3.3V')
     validate_motors(c);validate_servo(c);timing_profile(c.get('demo_timing'));safety_limits(c.get('safety'))

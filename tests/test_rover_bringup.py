@@ -22,7 +22,7 @@ def bench_config():
     c['display']['enabled'] = False
     c['pins'] = dict(gas_adc=5, temp_onewire=6, fan=9, trig=11, echo=12,
                      motor_left_pwm=16, motor_left_a=17, motor_left_b=18,
-                     motor_right_pwm=8, motor_right_a=14, motor_right_b=15, servo=35)
+                     motor_right_pwm=8, motor_right_a=14, motor_right_b=15, servo=37)
     return c
 
 
@@ -95,15 +95,15 @@ class RoverBringupTests(unittest.TestCase):
                     with self.assertRaises(ValueError): test.fan(1, confirmed=True)
                 self.assertEqual(machine.events, [])
 
-    def test_servo_only_touches_gpio35_at_50hz_with_zero_initial_duty(self):
+    def test_servo_only_touches_gpio37_at_50hz_with_zero_initial_duty(self):
         for pulse, duty in ((1400, 4587), (1500, 4915), (1600, 5242)):
             machine = FakeMachine(); clock = ObserveClock(machine)
             test = self.helper(machine=machine, clock=clock)
             test.servo(pulse, 21, confirmed=True)
-            self.assertEqual(set(machine.pins), {35})
-            self.assertEqual(machine.events[0], ('pwm', 35, 0))
-            self.assertTrue(all(sample[3][35] == (50, duty) for sample in clock.samples))
-            self.assertEqual(clock.now, 21); self.assertEqual(machine.pwms[35].duty, 0)
+            self.assertEqual(set(machine.pins), {37})
+            self.assertEqual(machine.events[0], ('pwm', 37, 0))
+            self.assertTrue(all(sample[3][37] == (50, duty) for sample in clock.samples))
+            self.assertEqual(clock.now, 21); self.assertEqual(machine.pwms[37].duty, 0)
 
     def test_motor_initializes_both_channels_low_but_only_selected_channel_runs(self):
         for selected, active, inactive in (('left', 16, 8), ('right', 8, 16)):
@@ -162,10 +162,10 @@ class RoverBringupTests(unittest.TestCase):
         machine = FakeMachine(); test = self.helper(machine=machine)
         test.motor('right', .1, 1, confirmed=True); test.fan(1, confirmed=True)
         test.servo(1500, 1, confirmed=True)
-        machine.pwms[35].broken_duty = True
+        machine.pwms[37].broken_duty = True
         machine.pwms[8].duty = 100; machine.pins[9].level = 1
         with self.assertRaises(OSError): test.stop()
-        self.assertTrue(machine.pwms[35].detached)
+        self.assertTrue(machine.pwms[37].detached)
         self.assertEqual(machine.pwms[8].duty, 0); self.assertEqual(machine.pins[9].level, 0)
         before = list(machine.events)
         with self.assertRaises(OSError): test.motor('left', confirmed=True)
@@ -204,8 +204,8 @@ class RoverBringupTests(unittest.TestCase):
         machine = FakeMachine(); machine.fail_pwm_at = 1
         test = self.helper(machine=machine)
         with self.assertRaises(OSError): test.servo(confirmed=True)
-        self.assertEqual(set(machine.pins), {35})
-        self.assertEqual(machine.pins[35].level, 0)
+        self.assertEqual(set(machine.pins), {37})
+        self.assertEqual(machine.pins[37].level, 0)
         with self.assertRaises(OSError): test.motor('right', confirmed=True)
 
     def test_motor_fault_stops_both_channels_and_prevents_another_pulse(self):

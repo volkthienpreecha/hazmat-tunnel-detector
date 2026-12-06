@@ -219,3 +219,23 @@ continuous-link reliability. The live browser checks above are separate evidence
 The most recent physical fan report remains a failure to stop from GPIO9 LOW;
 only removing power stopped it. An OFF value is commanded state, not airflow.
 Keep that power/control fault separate from successful radio acknowledgments.
+
+## Steering pin change — December 5
+
+At the user's request, the current steering assignment moved from GPIO35/MO to
+GPIO37/MI (MISO). Current rover configuration, runtime validation, standalone
+signal tests and packaging agree on37. The TFT remains explicitly disabled;
+other roles/signals cannot use the reserved SPI pin through this exception.
+Historical GPIO35 results above remain observations of the earlier assignment.
+
+A fresh38-file SHA-256-verified rover backup preceded deployment. Only
+`shared/boards.py`, `shared/rover.py` and the private config were replaced;
+staged/final hashes and on-device config validation passed. The private config
+changed only `pins.servo`; motor polarity, fan settings, both false confirmation
+flags and fan-test mode were preserved. The gateway was not modified.
+All224 Python tests passed, including the updated inertness/cleanup and
+packaging cases; focused review approved the remap.
+
+No steering waveform or movement was commanded during this change. Moving the
+signal lead with power off and physically verifying GPIO37 remain pending.
+The change does not establish that GPIO35 is damaged or resolve the servo fault.

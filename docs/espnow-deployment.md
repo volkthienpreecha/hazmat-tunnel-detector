@@ -30,17 +30,20 @@ The dashboard shows cloud and local USB freshness independently.
 | Motor AIN1 / AIN2 | 17 / 18 | Channel A direction outputs |
 | Motor PWMB | 8 | TB6612FNG channel B PWM, 1 kHz |
 | Motor BIN1 / BIN2 | 14 / 15 | Channel B direction outputs |
-| Steering signal | 35 (MOSI/D35) | 50 Hz servo PWM; TFT must remain disabled |
+| Steering signal | 37 (MI/MISO/D37) | 50 Hz servo PWM; TFT must remain disabled |
 | Motor STBY | No GPIO | Physically tied to3.3V, as confirmed by user |
 
-GPIO35 is the Feather MOSI pin. The current rover profile assigns it to steering
+GPIO37 is the Feather MISO pin. The current rover profile assigns it to steering
 and requires `display.enabled: false`; validation rejects a servo/TFT conflict
 before initializing GPIO. Do not use an SPI peripheral on this pin while it is
 wired to the servo. D9 is GPIO9 in the selected board profile.
 [Official Adafruit pin mapping](https://github.com/adafruit/circuitpython/blob/main/ports/espressif/boards/adafruit_feather_esp32s3_tft/pins.c).
 Legacy UART Motion profiles retain servo18; use the rover profile above for the
 new wiring. This source change does not flash an already-running board: its
-private config must also select servo35 when uploading the matching new package.
+private config must also select servo37 when uploading the matching new package.
+This replaces the earlier GPIO35/MOSI steering assignment. Move only the servo
+signal lead from MO/GPIO35 to MI/GPIO37 with power off; power and ground stay on
+their existing verified connections. Do not run old GPIO35 probes after moving it.
 
 No motor, sensor or servo connects to the external gateway. ESP-NOW needs no
 inter-board UART wiring. GPIO14 is BIN1 and must not share the STBY-to-3.3V net.
@@ -163,7 +166,7 @@ The dashboard fan value reports the commanded output, not measured airflow.
    isolation before simultaneous external power and USB. Do not use breadboard
    current paths or the ESP32 regulator for motor/servo power.
 3. With loads disconnected, measure GPIO16/8 PWM, GPIO17/18 and14/15 direction,
-   and GPIO35 50 Hz pulses. Verify STBY is on the intended3.3V logic rail and
+   and GPIO37 50 Hz pulses. Verify STBY is on the intended3.3V logic rail and
    both PWM/direction groups stop safely on boot, reset, disarm and failure. Use
    the standalone signal test with a copy of the **rover** bench config as shown
    below. Legacy Motion configs select the old GPIO5/9/10 map.
@@ -193,7 +196,7 @@ test = SignalTest(loads_disconnected=True)  # explicit physical fact, per invoca
 test.motor_pwm(.25, 1000, channel='left')  # GPIO16:1kHz,25%; other channel low
 test.direction(1, 1000, channel='left')    # GPIO17 high,18 low; PWM16 low
 test.direction(-1, 1000, channel='right')  # GPIO14 low,15 high; PWM8 low
-test.servo(1500, 1000)    # GPIO35:50Hz,1.5ms pulse
+test.servo(1500, 1000)    # GPIO37:50Hz,1.5ms pulse
 test.stop()
 ```
 

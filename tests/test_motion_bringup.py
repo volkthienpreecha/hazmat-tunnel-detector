@@ -146,20 +146,20 @@ class SignalTests(unittest.TestCase):
         c=rover_config();machine=FakeMachine();test=SignalTest(c,machine,Clock(),loads_disconnected=True)
         self.assertEqual(machine.events,[])
         test.motor_pwm(.25,20,channel='left');test.direction(1,20,channel='right');test.servo(1500,20)
-        self.assertEqual(set(machine.pins),{16,17,18,8,14,15,35})
-        self.assertTrue(machine.pwms[16].detached);self.assertTrue(machine.pwms[35].detached)
+        self.assertEqual(set(machine.pins),{16,17,18,8,14,15,37})
+        self.assertTrue(machine.pwms[16].detached);self.assertTrue(machine.pwms[37].detached)
         self.assertNotIn(10,machine.pins);self.assertTrue(all(pin.level==0 for pin in machine.pins.values()))
         c['rover_mode']='production'
         with self.assertRaises(ValueError):SignalTest(c,FakeMachine(),Clock(),loads_disconnected=True)
 
-    def test_rover_servo35_signal_test_starts_inert_and_cleans_up_50hz_pwm(self):
+    def test_rover_servo37_signal_test_starts_inert_and_cleans_up_50hz_pwm(self):
         from firmware.bringup.signal_test import SignalTest
         from test_rover_gateway import rover_config
         c=rover_config();machine=FakeMachine();test=SignalTest(c,machine,Clock(),loads_disconnected=True)
         self.assertEqual(machine.events,[])
         test.servo(1500,20)
-        self.assertEqual(set(machine.pins),{35});self.assertEqual(machine.pwms[35].freq,50)
-        self.assertEqual(machine.pwms[35].duty,0);self.assertTrue(machine.pwms[35].detached)
+        self.assertEqual(set(machine.pins),{37});self.assertEqual(machine.pwms[37].freq,50)
+        self.assertEqual(machine.pwms[37].duty,0);self.assertTrue(machine.pwms[37].detached)
         self.assertFalse(c['hardware_confirmed']);self.assertFalse(c['bench_confirmed'])
 
     def test_signal_pin_mapping_is_fixed_and_cannot_change_after_validation(self):

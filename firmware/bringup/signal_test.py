@@ -11,7 +11,7 @@ class SignalTest:
             raise ValueError('signal-only tests require unconfirmed Motion or bench rover configuration')
         if self.c.get('role')=='rover' and self.c.get('rover_mode')!='bench':raise ValueError('bench rover required')
         expected=dict(motor_pwm=5,motor_a=9,motor_b=10,servo=18)
-        if self.c['role']=='rover':expected=dict(motor_left_pwm=16,motor_left_a=17,motor_left_b=18,motor_right_pwm=8,motor_right_a=14,motor_right_b=15,servo=35)
+        if self.c['role']=='rover':expected=dict(motor_left_pwm=16,motor_left_a=17,motor_left_b=18,motor_right_pwm=8,motor_right_a=14,motor_right_b=15,servo=37)
         validate_pins(self.c,tuple(expected))
         if any(type(self.c['pins'].get(key)) is not int or self.c['pins'][key]!=gpio for key,gpio in expected.items()):
             raise ValueError('signal test requires the exact pin map for the selected role')

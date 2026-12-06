@@ -14,7 +14,7 @@
     "fan": 9,
     "trig": 11,
     "echo": 12,
-    "servo": 35,
+    "servo": 37,
     "motor_left_pwm": 16,
     "motor_left_a": 17,
     "motor_left_b": 18,
