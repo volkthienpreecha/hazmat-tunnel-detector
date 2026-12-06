@@ -155,6 +155,38 @@ class ManualRadioTests(unittest.TestCase):
         self.assertIsNone(r.operator_at)
         self.assertFalse(r.motion.armed)
 
+    def test_usb_arm_uses_queued_radio_telemetry_before_selecting_its_permit(self):
+        r,g=self.start();self.run_ticks(1200,1300)
+        old_permit=g.remote['permit']
+        self.command(1380,'heartbeat')
+        # The gateway has not polled again, while the rover publishes a new
+        # permit. The cached permit will be expired when ARM reaches the rover.
+        r.step(1500)
+        self.assertEqual(g.remote['permit'],old_permit)
+        self.assertIsNone(r._permit(old_permit,1500))
+        self.command(1500,'arm');g.step(1500);r.step(1510)
+        self.assertTrue(r.motion.armed)
+        self.assertEqual(r.motion.throttle,0)
+
+    def test_refreshing_radio_before_usb_stop_never_flushes_an_older_drive(self):
+        r,g=self.start()
+        self.command(1200,'arm');self.run_ticks(1200,1300)
+        self.assertTrue(r.motion.armed)
+        self.hardware.applied.clear()
+        sent=[];send=g.peer.transport.send
+        def record(packet):
+            sent.append(decode_packet(packet,gateway_fixtures.KEY,r.peer.session)['kind'])
+            return send(packet)
+        g.peer.transport.send=record
+        seq=g.peer.send('drive',dict(throttle=.2,steering=1,permit=g.remote['permit']))
+        self.assertIsNotNone(seq)
+        r.step(1300)
+        self.command(1300,'stop');g.step(1300);r.step(1310)
+        self.assertTrue(r.motion.latched)
+        self.assertIn('stop',sent)
+        self.assertNotIn('drive',sent,'stop must replace the pending drive before transmission')
+        self.assertFalse(any(state['throttle'] or state['steering'] for state,fan in self.hardware.applied))
+
 
 class ManualWireTests(unittest.TestCase):
     def test_new_mode_roundtrips_and_legacy_shapes_remain_guarded(self):

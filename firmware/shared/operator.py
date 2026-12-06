@@ -17,7 +17,11 @@ class OperatorGateway:
 
     def feed_usb(self,data,now):
         if self.usb.expire(now):self._disarm()
-        for request in self.usb.feed(data,now):
+        requests=self.usb.feed(data,now)
+        # Read the newest permit before selecting command authority. Keep any
+        # queued movement unsent until this whole USB batch can replace it.
+        self._receive(now,flush=False)
+        for request in requests:
             action=request['action'];payload=request['payload']
             if action in ('hello','heartbeat'):
                 if action=='hello':self.usb.ack(request,True)
@@ -45,12 +49,11 @@ class OperatorGateway:
             self.pending[seq]=(request,now,self.usb.owner)
             self.usb.ack(request,True,'queued')
 
-    def step(self,now):
-        if self.usb.expire(now):self._disarm()
+    def _receive(self,now,flush=True):
         channel=getattr(self.peer.transport,'channel',None)
         if channel!=self.channel:
             self._disarm();self.remote=None;self.remote_at=None;self.probes={};self.peer.invalidate();self.channel=channel
-        for frame,changed in self.peer.poll(now):
+        for frame,changed in self.peer.poll(now,flush=flush):
             if changed:self.remote=None;self.remote_at=None;self.pending={};self.probes={}
             if frame['kind']=='telemetry':
                 data=frame['data'];at=self.probes.get(data.get('probe'))
@@ -62,6 +65,10 @@ class OperatorGateway:
                     request,at,owner=record
                     if owner==self.usb.owner and self.usb.live(now) and elapsed(now,at)<500:
                         self.usb.ack(request,ack['accepted'],'rover')
+
+    def step(self,now):
+        if self.usb.expire(now):self._disarm()
+        self._receive(now)
         self.pending={key:value for key,value in self.pending.items() if elapsed(now,value[1])<500}
         self.probes={key:at for key,at in self.probes.items() if elapsed(now,at)<500}
         if self.last_heartbeat is None or elapsed(now,self.last_heartbeat)>=50:

@@ -213,8 +213,10 @@ class RadioPeer:
     def flush(self,now):
         self.now=now;self._flush()
 
-    def poll(self,now):
-        self.flush(now);out=[]
+    def poll(self,now,flush=True):
+        self.now=now
+        if flush:self._flush()
+        out=[]
         for _ in range(4):
             mac,data=self.transport.recv()
             if mac is None:break
