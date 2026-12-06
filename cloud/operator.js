@@ -522,6 +522,13 @@
   }
 
   function receive(item) {
+    if (localBridge && portState==='open' && object(item) && item.v===1 &&
+        item.type==='transport' && item.connected===false) {
+      connection.dropQueue();
+      resetHandshake();
+      report('Local USB control interrupted. Waiting for the gateway to reconnect.');
+      render();return;
+    }
     if (Array.isArray(item)) item=expandAck(item);
     if (!item) return;
     if (item.type==='state') item=expandState(item);

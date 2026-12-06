@@ -105,6 +105,11 @@ increase the retry delay up to 30 seconds. Motion commands expire before that
 recovery begins. Reconnection clears old commands and
 requires a fresh control gesture; it does not resume a previous drive command.
 
+The local bridge also reopens the identified gateway after a USB interruption,
+even if its port name changes. The browser stays open and repeats its handshake;
+old steering and held-key commands are cleared before controls become available
+again.
+
 ## Current rover wiring
 
 The current profile targets the **Adafruit Feather ESP32-S3 TFT**. The table uses

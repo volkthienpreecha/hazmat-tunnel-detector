@@ -348,6 +348,20 @@ board with the other board's config or publish pairing keys, Wi-Fi or AIO secret
 
 ## Automatic link recovery
 
+The laptop bridge tracks the gateway's USB serial identity and vendor/product
+IDs. On a USB read/write failure it clears cached telemetry and pending control
+state, then retries that same device after 0.5 seconds, backing off to at most
+5 seconds. A changed port name is allowed; another ESP32 or an ambiguous match is
+rejected. DTR and RTS are set before opening the port to avoid toggling reset
+lines during the open operation.
+
+USB recovery keeps the browser read stream alive. A transport-generation change
+revokes held keys, steering and handshake authority before new bytes are parsed,
+including a brief outage where the gateway's own nonce did not change. Offline
+writes are discarded rather than replayed. Fresh telemetry and the usual USB
+handshake restore availability; movement still needs a new gesture. Devices
+without a stable USB serial identity retain the terminal-failure behavior.
+
 Both production ESP-NOW applications rebuild their radio and communication session
 after three seconds without authenticated peer traffic. Failed attempts back off
 to 6, 12, 24 and at most 30 seconds. Fresh traffic restores the initial delay;

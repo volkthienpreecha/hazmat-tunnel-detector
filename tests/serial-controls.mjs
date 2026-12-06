@@ -399,6 +399,7 @@ async function testRcSteeringPersistsAndCombinesWithHeldDrive(browser) {
 }
 
 export async function runSerialControlTests(browser) {
+  await testLocalUsbRecoveryClearsHeldControlsWithoutChangingGatewayNonce(browser);
   await testManualRcSteeringDirectionIsReversedAtTheUi(browser);
   await testGradualHeldSteeringAndRetainedAngle(browser);
   await testDriveRenewalsReplaceRedundantUsbHeartbeats(browser);
@@ -421,6 +422,29 @@ export async function runSerialControlTests(browser) {
   await testFocusVisibilityAndChartSafety(browser);
   await testReadWriteFailuresAndLineLimits(browser);
   await testFanBenchRemainsIsolated(browser);
+}
+
+async function testLocalUsbRecoveryClearsHeldControlsWithoutChangingGatewayNonce(browser) {
+  const {page}=await openConsole(browser,1440,'bridge');
+  const rc=(armed=false)=>snapshot({control_peer_age_ms:0},{},{motion_mode:'manual_rc',manual_throttle_limit:.5,armed,phase:armed?'manual':'idle'});
+  try {
+    await handshake(page,'bridge',rc());await page.keyboard.press('a');
+    await ack(page,(await request(page,'arm')).seq);await receive(page,rc(true));await page.clock.runFor(100);
+    await page.keyboard.down('w');assert.equal((await request(page,'drive')).payload.throttle,.5);
+    const from=(await frames(page)).length;
+    await receive(page,{v:1,type:'transport',connected:false});
+    await receive(page,rc(true));await page.clock.runFor(100);
+    assert.equal((await frames(page)).slice(from).some(item=>['arm','drive'].includes(item.action)),false,
+      'transport loss must revoke immediately, before old armed telemetry can renew held W');
+    await receive(page,announce());await ack(page,(await request(page,'hello')).seq,'queued');
+    await receive(page,rc());await page.clock.runFor(200);
+    assert.equal((await frames(page)).slice(from).some(item=>['arm','drive'].includes(item.action)),false,
+      'a USB interruption must clear held controls even if the radio/gateway nonce is unchanged');
+    await page.keyboard.up('w');await page.keyboard.down('w');
+    const renewed=await request(page,'arm');await ack(page,renewed.seq);await receive(page,rc(true));await page.clock.runFor(100);
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:.5,steering:0},'only a fresh gesture resumes, with old steering cleared');
+    await page.keyboard.up('w');
+  }finally{await page.close();}
 }
 
 async function testManualRcSteeringDirectionIsReversedAtTheUi(browser) {

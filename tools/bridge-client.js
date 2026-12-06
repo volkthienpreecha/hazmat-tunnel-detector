@@ -7,14 +7,22 @@
     const setup=await session.json();
     const headers={'X-Bridge-Token':setup.token};
     if(setup.connection)headers['X-Bridge-Connection']=setup.connection;
-    let cursor=setup.cursor,closed=false,controller,closing;
+    let cursor=setup.cursor,closed=false,controller,closing,generation=setup.generation,usbDown=false;
+    const revoke=()=>{
+      if(!usbDown && controller){
+        // Leading newline also discards a partial line from the old USB handle.
+        const line='\n@HZ1 {"v":1,"type":"transport","connected":false}\n';
+        controller.enqueue(Uint8Array.from(line,c=>c.charCodeAt(0)));
+      }
+      usbDown=true;
+    };
     const inflight=new Set();
     const fetchRequest=async(path,options={},timeout=500)=>{
       const abort=new AbortController();inflight.add(abort);
       const timer=setTimeout(()=>abort.abort(),timeout);
       try{
         const response=await fetch(path,{...options,signal:abort.signal});
-        if(!response.ok)throw Error('Local serial bridge unavailable');
+        if(!response.ok){const error=Error('Local serial bridge unavailable');error.status=response.status;throw error;}
         return await response.json();
       }
       finally{clearTimeout(timer);inflight.delete(abort)}
@@ -40,7 +48,13 @@
         try{while(!closed){
           const path='/bridge/read?after='+cursor+(setup.connection?'&wait=100':'');
           const value=await fetchRequest(path,{headers,cache:'no-store'});if(closed)break;
-          if(value.lost)throw Error('Local serial data lost');cursor=value.cursor;
+          const nextGeneration=Number.isSafeInteger(value.generation)?value.generation:undefined;
+          const changed=generation!==undefined && nextGeneration!==undefined && generation!==nextGeneration;
+          if(changed || value.connected===false)revoke();
+          if(value.lost && !changed && value.connected!==false)throw Error('Local serial data lost');
+          if(nextGeneration!==undefined)generation=nextGeneration;
+          cursor=value.cursor;
+          if(value.connected===true)usbDown=false;
           if(value.data){const bytes=Uint8Array.from(atob(value.data),c=>c.charCodeAt(0));c.enqueue(bytes)}
           // Older bridge processes do not support long polls. Avoid spinning
           // on empty responses while a user upgrades/restarts the server.
@@ -48,8 +62,10 @@
         }}catch(error){if(!closed)c.error(error)}
       })()},cancel:close});
       port.writable=new WritableStream({async write(bytes){
+        if(usbDown)return; // Discard old intent; only a fresh handshake may resume.
         let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);
-        await request('/bridge/write',{data:btoa(binary)});
+        try{await request('/bridge/write',{data:btoa(binary)});}
+        catch(error){if(error.status===503)revoke();else throw error;}
       },abort:close});
     },async setSignals(){},close};
     return port;

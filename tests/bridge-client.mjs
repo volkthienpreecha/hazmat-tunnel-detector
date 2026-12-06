@@ -59,6 +59,40 @@ test('close also aborts an HTTP response whose headers arrived but JSON body sta
   } finally {f.cleanup();}
 });
 
+test('USB generation changes revoke controls without closing the read stream',async()=>{
+  const f=fixture();let reader;
+  try {
+    const port=await f.api.requestPort();await port.open();reader=port.readable.getReader();
+    // Initial generation is learned from the first read for compatibility.
+    f.pending[0].resolve({ok:true,json:async()=>({cursor:1,lost:false,data:'',connected:true,generation:0})});
+    await nextTick();
+    f.pending[1].resolve({ok:true,json:async()=>({cursor:10,lost:true,data:'',connected:true,generation:1})});
+    const down=await reader.read();
+    assert.match(new TextDecoder().decode(down.value),/"type":"transport".*"connected":false/,
+      'even a brief outage must revoke old held controls before new USB bytes');
+    await nextTick();
+    const hello='@HZ1 {"v":1,"type":"hello"}\n';
+    f.pending[2].resolve({ok:true,json:async()=>({cursor:11,lost:false,data:btoa(hello),connected:true,generation:1})});
+    assert.equal(new TextDecoder().decode((await reader.read()).value),hello);
+    assert.equal(f.calls.filter(c=>c.path==='/bridge/disconnect').length,0);
+    await reader.cancel();reader.releaseLock();reader=undefined;await port.close();
+  }finally{if(reader){void reader.cancel();reader.releaseLock()}f.cleanup();}
+});
+
+test('temporary USB write failure revokes intent and does not replay the frame',async()=>{
+  const f=fixture();let reader,writer;
+  try {
+    const port=await f.api.requestPort();await port.open();reader=port.readable.getReader();writer=port.writable.getWriter();
+    const writing=writer.write(new TextEncoder().encode('@HZ1 old-drive\n'));
+    await nextTick();f.pending.find(p=>p.path==='/bridge/write').resolve({ok:false,status:503});
+    await writing;
+    assert.match(new TextDecoder().decode((await reader.read()).value),/"connected":false/);
+    await writer.write(new TextEncoder().encode('@HZ1 second-old-drive\n'));
+    assert.equal(f.calls.filter(c=>c.path==='/bridge/write').length,1,'offline writes are discarded, never queued for reconnect');
+    await reader.cancel();reader.releaseLock();reader=undefined;await writer.abort();writer.releaseLock();writer=undefined;await port.close();
+  }finally{if(reader){void reader.cancel();reader.releaseLock()}if(writer){void writer.abort();writer.releaseLock()}f.cleanup();}
+});
+
 test('actual client and isolated HTTP bridge exchange frames then reject a closed connection',async t=>{
   const {spawn}=await import('node:child_process');
   const {createInterface}=await import('node:readline');

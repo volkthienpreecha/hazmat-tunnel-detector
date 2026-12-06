@@ -22,16 +22,33 @@ CONNECTION_IDLE_S=2
 WRITE_WAIT_S=.08
 
 
+def open_usb_port(serial_module,path):
+    port=serial_module.Serial(port=None,baudrate=115200,timeout=.05,write_timeout=.2,exclusive=True)
+    port.dtr=False;port.rts=False;port.port=path;port.open()
+    return port
+
+
+def identified_opener(identity,vid,pid,ports,open_port):
+    def reopen():
+        matches=[p.device for p in ports() if p.serial_number==identity and p.vid==vid and p.pid==pid]
+        if len(matches)!=1:raise OSError('identified gateway missing or ambiguous')
+        return open_port(matches[0])
+    return reopen
+
+
 class Bridge:
-    def __init__(self,serial):
+    def __init__(self,serial,reconnect=None):
         self.serial=serial;self.lock=threading.Lock();self.write_lock=threading.Lock()
         self.changed=threading.Condition(self.lock)
         self.clock=time.monotonic;self.connections={};self.last_connection=None
         self.rows=deque(maxlen=64);self.cursor=0;self.buffer=bytearray();self.discard=False
         self.latest=None;self.latest_at=None;self.last_request=None;self.running=True
+        self.connected=True;self.generation=0;self.reconnect=reconnect
+        self.retry_at=None;self.retry_delay=.5
 
-    def ingest(self,data,now):
+    def ingest(self,data,now,generation=None):
         with self.changed:
+            if generation is not None and (not self.connected or generation!=self.generation):return
             self.cursor+=1;self.rows.append((self.cursor,bytes(data)))
             for byte in data:
                 if byte==10:
@@ -72,11 +89,15 @@ class Bridge:
                 self.changed.wait(timeout=wait_ms/1000)
             self._connection(connection)
             if not self.running:raise OSError('local serial connection unavailable')
-            if self.rows and after<self.rows[0][0]-1:return dict(cursor=self.cursor,lost=True,data='')
+            link=dict(connected=self.connected,generation=self.generation)
+            if self.rows and after<self.rows[0][0]-1:return dict(cursor=self.cursor,lost=True,data='',**link)
             data=b''.join(value for cursor,value in self.rows if cursor>after)
-            return dict(cursor=self.cursor,lost=False,data=base64.b64encode(data).decode())
+            return dict(cursor=self.cursor,lost=False,data=base64.b64encode(data).decode(),**link)
 
     def write(self,data,connection=None,expires_at=None):
+        with self.lock:
+            if not self.running or not self.connected:raise OSError('local serial connection unavailable')
+            generation=self.generation
         deadline=min(expires_at if expires_at is not None else float('inf'),self.clock()+WRITE_WAIT_S)
         if not isinstance(data,bytes) or len(data)>MAX_LINE or not data.startswith(PREFIX) or not data.endswith(b'\n') or b'\n' in data[:-1]:raise ValueError('one protocol line required')
         if any(byte<32 or byte>126 for byte in data[:-1]):raise ValueError('REPL control bytes forbidden')
@@ -94,9 +115,14 @@ class Bridge:
             if self.clock()>=deadline:raise OSError('local serial write queue expired')
             with self.lock:
                 self._connection(connection)
-                if not self.running:raise OSError('local serial connection unavailable')
-            if self.serial.write(data)!=len(data):raise OSError('partial serial write; control lease will expire')
-            with self.lock:self.last_request=value;self.last_connection=connection
+                if not self.running or not self.connected or generation!=self.generation:raise OSError('local serial connection unavailable')
+            try:
+                if self.serial.write(data)!=len(data):raise OSError('partial serial write; control lease will expire')
+            except OSError:
+                self.serial_lost();raise
+            with self.lock:
+                if not self.connected or generation!=self.generation:raise OSError('USB connection changed during write')
+                self.last_request=value;self.last_connection=connection
         finally:self.write_lock.release()
 
     def disconnect(self,connection=None):
@@ -119,16 +145,46 @@ class Bridge:
                 except OSError:pass
         finally:self.write_lock.release()
 
+    def serial_lost(self):
+        with self.changed:
+            if not self.connected:return
+            self.connected=False;self.generation+=1;self.cursor+=1
+            self.rows.clear();self.buffer=bytearray();self.discard=False
+            self.latest=None;self.latest_at=None;self.last_request=None;self.last_connection=None
+            self.retry_delay=.5;self.retry_at=self.clock()+self.retry_delay
+            if self.reconnect is None:self.running=False
+            self.changed.notify_all()
+        print('Gateway USB interrupted; controls revoked, waiting for the same device',flush=True)
+
+    def pump_once(self):
+        if not self.connected:
+            if self.reconnect is None or self.clock()<self.retry_at:return
+            try:
+                with self.write_lock:
+                    try:self.serial.close()
+                    except OSError:pass # A revoked OS handle must not block reopen.
+                    port=self.reconnect()
+                    with self.changed:
+                        if not self.running:port.close();return
+                        self.serial=port;self.connected=True
+                        self.retry_at=None;self.retry_delay=.5;self.changed.notify_all()
+                print('Identified gateway USB reopened; waiting for fresh telemetry',flush=True)
+            except OSError:
+                self.retry_delay=min(self.retry_delay*2,5);self.retry_at=self.clock()+self.retry_delay
+            return
+        with self.lock:generation=self.generation
+        try:
+            data=self.serial.read(1)
+            waiting=min(getattr(self.serial,'in_waiting',0),4095)
+            if data and waiting:data+=self.serial.read(waiting)
+        except Exception:
+            self.serial_lost();return
+        if data:self.ingest(data,int(time.monotonic()*1000),generation)
+
     def pump(self):
         while self.running:
-            try:
-                data=self.serial.read(1)
-                waiting=min(getattr(self.serial,'in_waiting',0),4095)
-                if data and waiting:data+=self.serial.read(waiting)
-            except Exception:
-                with self.changed:self.running=False;self.changed.notify_all()
-                break
-            if data:self.ingest(data,int(time.monotonic()*1000))
+            self.pump_once()
+            if not self.connected and self.running:time.sleep(.05)
 
 
 def cloud_values(bridge,now):
@@ -228,7 +284,7 @@ def handler(bridge,token,port):
             if path=='/bridge/session':
                 try:connection=bridge.open_connection()
                 except OSError:return self.reply(503,dict(error='too many local serial connections'))
-                return self.reply(200,dict(token=token,cursor=bridge.cursor,connection=connection))
+                return self.reply(200,dict(token=token,cursor=bridge.cursor,connection=connection,connected=bridge.connected,generation=bridge.generation))
             if path=='/bridge/read':
                 if not secrets.compare_digest(self.headers.get('X-Bridge-Token',''),token):return self.reply(403,dict(error='local bridge token required'))
                 try:
@@ -264,7 +320,8 @@ def handler(bridge,token,port):
                 if self.path=='/bridge/write':bridge.write(base64.b64decode(value['data'],validate=True),connection,expires_at)
                 elif self.path=='/bridge/disconnect':bridge.disconnect(connection)
                 else:return self.reply(404,dict(error='not found'))
-            except (ValueError,KeyError,TypeError,OSError):return self.reply(400,dict(error='application serial request rejected'))
+            except OSError:return self.reply(503,dict(error='local serial connection temporarily unavailable'))
+            except (ValueError,KeyError,TypeError):return self.reply(400,dict(error='application serial request rejected'))
             self.reply(200,dict(ok=True))
     return Handler
 
@@ -277,8 +334,14 @@ def main():
     if not 1024<=args.port<=65535:parser.error('choose localhost port1024..65535')
     try:import serial
     except ImportError:parser.error('pyserial required; use the existing hardware-tools virtual environment')
-    port=serial.Serial(args.serial_port,115200,timeout=.05,write_timeout=.2,exclusive=True);port.dtr=False;port.rts=False
-    bridge=Bridge(port);token=secrets.token_urlsafe(24)
+    from serial.tools import list_ports
+    identities=[p for p in list_ports.comports() if p.device==args.serial_port and p.serial_number]
+    port=open_usb_port(serial,args.serial_port)
+    reconnect=None
+    if len(identities)==1:
+        info=identities[0]
+        reconnect=identified_opener(info.serial_number,info.vid,info.pid,list_ports.comports,lambda path:open_usb_port(serial,path))
+    bridge=Bridge(port,reconnect);token=secrets.token_urlsafe(24)
     server=ThreadingHTTPServer(('127.0.0.1',args.port),handler(bridge,token,args.port))
     threading.Thread(target=bridge.pump,daemon=True).start()
     if args.cloud_config:
@@ -288,6 +351,8 @@ def main():
     print('Local operator bridge: http://127.0.0.1:'+str(args.port)+' (no ESP32 actuation is enabled by this bridge)',flush=True)
     try:server.serve_forever()
     except KeyboardInterrupt:pass
-    finally:bridge.disconnect();bridge.running=False;server.server_close();port.close()
+    finally:
+        bridge.disconnect();bridge.running=False;server.server_close()
+        with bridge.write_lock:bridge.serial.close()
 
 if __name__=='__main__':main()
