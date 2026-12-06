@@ -56,8 +56,16 @@ establish that the future motor/servo/fan power system is safe.
 ## Identify, back up and package
 
 Identify boards by USB serial and queried `machine.unique_id()`, then query the
-actual Wi-Fi station MAC. Port suffixes can change. On the tested pair, rover ID
-is `d0cf130981ac`; gateway ID is `d0cf130ae464`. Do not use `101` as a role.
+actual Wi-Fi station MAC. Port suffixes can change. The current rover ID is
+`d0cf130981ac`; the replacement gateway ID and queried station MAC are
+`d0cf13098258` (December 5, 2026). The previous gateway was `d0cf130ae464`.
+Replacement kept the gateway application unchanged and updated only
+`radio.peer_mac` in the backed-up rover configuration, retaining the existing
+pairing keys and disabled propulsion confirmations. Five dashboard disarm
+requests received rover acknowledgments over ESP-NOW; live environmental
+readings and temperature/gas graph samples were observed. Stale intervals and
+intermittent distance faults were also observed; this was a communication test,
+not a motor, fan or steering actuation test. Do not use `101` as a role.
 Only one program may own a serial port: close Thonny, mpremote or the local bridge
 before connecting Chrome.
 
