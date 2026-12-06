@@ -47,8 +47,9 @@ async def gateway_main(config=None):
             cloud=start(c,time)
         watchdog=machine.WDT(timeout=2000);last_state=last_hello=last_cloud=None
         while True:
+            data=endpoint.read()
             now=time.ticks_ms()
-            gateway.feed_usb(endpoint.read(),now)
+            gateway.feed_usb(data,now)
             armed=gateway.remote is not None and gateway.remote['motion'].get('armed') is True
             try:wifi.step(now,session.live(now),armed)
             except OSError:

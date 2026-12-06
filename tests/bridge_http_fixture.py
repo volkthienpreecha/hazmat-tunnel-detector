@@ -5,13 +5,13 @@ import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from firmware.shared.usb import encode_usb
+from firmware.shared.usb import encode_usb,expand_usb
 from tools.operator_bridge import Bridge, handler
 
 class ReplySerial:
     def __init__(self): self.writes = []
     def write(self, data):
-        value = json.loads(data[5:]); self.writes.append(value)
+        value = expand_usb(json.loads(data[5:])); self.writes.append(value)
         bridge.ingest(encode_usb(dict(v=1, type='ack', gateway_session=value['gateway_session'],
                                      session=value['session'], request_seq=value['seq'],
                                      accepted=True, stage='rover')), int(time.monotonic()*1000))

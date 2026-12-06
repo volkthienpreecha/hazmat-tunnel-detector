@@ -43,7 +43,17 @@ async function openConsole(browser, width=1440, transport='native') {
             const line=decoder.decode(data);
             if (!line.startsWith('@HZ1 ') || !line.endsWith('\n')) throw Error('Invalid outbound framing');
             if (serialFixture.blockWrites) return new Promise(()=>{});
-            serialFixture.requests.push(JSON.parse(line.slice(5)));
+            let item=JSON.parse(line.slice(5));
+            serialFixture.wireRequests.push(item);
+            serialFixture.wireSizes.push(data.length);
+            if(Array.isArray(item)) {
+              if(item.length!==6)throw Error('Invalid compact USB request');
+              const [v,seq,session,gateway_session,index,compact]=item;
+              const action=['hello','heartbeat','arm','drive','inspect','stop','disarm','reset','fan'][index];
+              const payload=action==='hello'?{challenge:compact}:action==='drive'?{throttle:compact[0],steering:compact[1]}:action==='fan'?{on:compact}:compact;
+              item={v,seq,session,gateway_session,action,payload};
+            }
+            serialFixture.requests.push(item);
           },
         });
       },
@@ -62,7 +72,7 @@ async function openConsole(browser, width=1440, transport='native') {
     Object.defineProperty(navigator,'serial',{value:transport==='bridge' ? undefined : serial});
     if (transport!=='native') window.HazmatSerialBridge = {requestPort:()=>choose('bridge')};
     window.serialFixture = {
-      blockWrites:false, choosers:0, closes:0, requests:[],
+      blockWrites:false, choosers:0, closes:0, requests:[], wireRequests:[], wireSizes:[],
       receive(text) { source.enqueue(encoder.encode(text)); },
       unplug() { serial.dispatchEvent(Object.assign(new Event('disconnect'),{port})); },
       readFailure() { source.error(new Error('read failed')); },
@@ -306,6 +316,7 @@ async function testManualRcIgnoresSensorsButRequiresLiveControl(browser) {
   },{motion_mode:'manual_rc',manual_throttle_limit:.5,armed,latched,phase:armed?'manual':'idle'});
   try {
     await handshake(page,'native',rc());
+    assert.ok(await page.evaluate(()=>serialFixture.wireRequests.every(x=>Array.isArray(x)&&x.length===6)),'native requests use the compact six-field format');
     await page.getByRole('button',{name:'Steer right',exact:true}).click();
     const proposed=await request(page,'arm');await ack(page,proposed.seq);
     await receive(page,rc(true));await page.clock.runFor(100);
@@ -317,6 +328,7 @@ async function testManualRcIgnoresSensorsButRequiresLiveControl(browser) {
     await page.keyboard.down('w');
     assert.deepEqual((await request(page,'drive')).payload,{throttle:.5,steering:0});
     await page.keyboard.up('w');assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0});
+    assert.ok(await page.evaluate(()=>Math.max(...serialFixture.wireSizes)<100),'heartbeat and drive requests fit within100bytes');
     await page.getByRole('button',{name:'Fan off',exact:true}).click();
     assert.deepEqual((await request(page,'fan')).payload,{on:false});
     await receive(page,rc(true,true));const offset=(await frames(page)).length;

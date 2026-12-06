@@ -6,6 +6,7 @@
   const freshMs = 500;
   const renewMs = 100;
   const ackMs = 1000;
+  const wireActions = ['hello','heartbeat','arm','drive','inspect','stop','disarm','reset','fan'];
   const encoder = new TextEncoder();
   const decoder = new TextDecoder('utf-8', {fatal:true});
   const bootId = value => typeof value === 'string' && /^[a-f0-9]{16}$/.test(value);
@@ -111,7 +112,12 @@
           }
           try {
             const seq = ++this.seq;
-            const frame = {v:1,session:this.session,seq,gateway_session:item.gateway,action:item.action,payload:item.payload};
+            const index=wireActions.indexOf(item.action);
+            if(index<0)throw Error('Unknown USB action');
+            const payload=item.action==='hello'?item.payload.challenge:
+              item.action==='drive'?[item.payload.throttle,item.payload.steering]:
+              item.action==='fan'?item.payload.on:item.payload;
+            const frame = [1,seq,this.session,item.gateway,index,payload];
             item.sent?.(seq);
             await withinDeadline(this.writer.write(encoder.encode(prefix+JSON.stringify(frame)+'\n')),300);
             item.resolve(true);

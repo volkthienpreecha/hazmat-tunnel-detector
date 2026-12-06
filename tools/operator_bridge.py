@@ -80,7 +80,7 @@ class Bridge:
         deadline=min(expires_at if expires_at is not None else float('inf'),self.clock()+WRITE_WAIT_S)
         if not isinstance(data,bytes) or len(data)>MAX_LINE or not data.startswith(PREFIX) or not data.endswith(b'\n') or b'\n' in data[:-1]:raise ValueError('one protocol line required')
         if any(byte<32 or byte>126 for byte in data[:-1]):raise ValueError('REPL control bytes forbidden')
-        try:value=json.loads(data[len(PREFIX):])
+        try:value=expand_usb(json.loads(data[len(PREFIX):]))
         except (ValueError,UnicodeError):raise ValueError('invalid protocol JSON')
         if not isinstance(value,dict) or set(value)!=set(('v','session','seq','gateway_session','action','payload')) or value['v']!=1 or not valid_payload(value['action'],value['payload']):raise ValueError('invalid application request')
         if value['action'] not in ('hello','heartbeat','arm','drive','inspect','stop','disarm','reset','fan'):raise ValueError('unknown request')

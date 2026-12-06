@@ -9,7 +9,14 @@ ACTIONS=('hello','heartbeat','arm','drive','inspect','stop','disarm','reset','fa
 
 
 def encode_usb(message):
-    if message.get('type')=='state' and message.get('rover') is not None:
+    if 'action' in message:
+        if not _valid_request(message):raise ValueError('invalid application request')
+        action=message['action'];payload=message['payload']
+        if action=='hello':payload=payload['challenge']
+        elif action=='drive':payload=[payload['throttle'],payload['steering']]
+        elif action=='fan':payload=payload['on']
+        message=[1,message['seq'],message['session'],message['gateway_session'],ACTIONS.index(action),payload]
+    elif message.get('type')=='state' and message.get('rover') is not None:
         from .wireless import _state
         message=dict(message);message['rover_compact']=_state(message.pop('rover'))
     packet=PREFIX+json.dumps(message,separators=(',',':')).encode()+b'\n'
@@ -18,6 +25,17 @@ def encode_usb(message):
 
 
 def expand_usb(message):
+    if isinstance(message,list):
+        if len(message)!=6 or type(message[4]) is not int or not 0<=message[4]<len(ACTIONS):raise ValueError('invalid compact request')
+        action=ACTIONS[message[4]];payload=message[5]
+        if action=='hello':payload=dict(challenge=payload)
+        elif action=='drive':
+            if not isinstance(payload,list) or len(payload)!=2:raise ValueError('invalid compact drive')
+            payload=dict(throttle=payload[0],steering=payload[1])
+        elif action=='fan':payload=dict(on=payload)
+        message=dict(v=message[0],seq=message[1],session=message[2],gateway_session=message[3],action=action,payload=payload)
+        if not _valid_request(message):raise ValueError('invalid compact request')
+    if not isinstance(message,dict):raise ValueError('invalid USB message')
     if 'rover_compact' in message:
         from .wireless import _unstate
         message=dict(message);message['rover']=_unstate(message.pop('rover_compact'))
@@ -36,6 +54,13 @@ def valid_payload(action,p):
                                 and type(p['forward_ms']) is int and 100<=p['forward_ms']<=120000
                                 and type(p['dwell_ms']) is int and 100<=p['dwell_ms']<=30000)
     return not p
+
+
+def _valid_request(value):
+    return (isinstance(value,dict) and set(value)==set(('v','session','seq','gateway_session','action','payload'))
+            and type(value['v']) is int and value['v']==1 and _hex(value['session']) and _hex(value['gateway_session'])
+            and type(value['seq']) is int and 0<=value['seq']<2147483647
+            and value['action'] in ACTIONS and valid_payload(value['action'],value['payload']))
 
 
 class USBSession:
@@ -59,10 +84,9 @@ class USBSession:
         if len(self.responses)<8:self.responses.append(out)
 
     def _request(self,value,now):
-        if not isinstance(value,dict) or set(value)!=set(('v','session','seq','gateway_session','action','payload')):return None
-        if type(value['v']) is not int or value['v']!=1 or value['gateway_session']!=self.gateway_session or not _hex(value['session']):return None
+        if not _valid_request(value) or value['gateway_session']!=self.gateway_session:return None
         seq=value['seq'];session=value['session'];action=value['action'];p=value['payload']
-        if type(seq) is not int or not 0<=seq<2147483647 or seq<=self.sequences.get(session,-1) or action not in ACTIONS or not valid_payload(action,p):return None
+        if seq<=self.sequences.get(session,-1):return None
         if action=='hello':
             if p['challenge']!=self.challenge or (self.owner is not None and self.owner!=session):return None
             if session not in self.sequences and len(self.sequences)>=8:
@@ -78,7 +102,7 @@ class USBSession:
         for byte in data:
             if byte==10:
                 if not self.discard and self.buffer.startswith(PREFIX):
-                    try:request=self._request(json.loads(self.buffer[len(PREFIX):].decode()),now)
+                    try:request=self._request(expand_usb(json.loads(self.buffer[len(PREFIX):].decode())),now)
                     except (ValueError,TypeError,KeyError,UnicodeError):request=None
                     if request:out.append(request)
                 self.buffer=bytearray();self.discard=False
