@@ -94,6 +94,7 @@ class OperatorGateway:
                 distance['distance_valid']=False;distance['distance_cm']=None
         return dict(v=1,type='state',gateway_session=self.usb.gateway_session,rover_session=self.peer.receiver.session,
                     usb_connected=self.usb.live(now),radio_connected=fresh,peer_age_ms=None if age is None else age+self.roundtrip,channel=self.channel,
+                    control_peer_age_ms=None if self.scanning or self.peer.last_rx is None else elapsed(now,self.peer.last_rx),
                     bench=True if self.remote is None else self.remote.get('bench',True),rover=remote)
 
     def cloud_state(self,now):

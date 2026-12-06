@@ -401,6 +401,7 @@ async function testRcSteeringPersistsAndCombinesWithHeldDrive(browser) {
 }
 
 export async function runSerialControlTests(browser) {
+  await testRcSteeringUsesControlLinkAgeInsteadOfSensorRoundtrip(browser);
   await testRcCanCombineInputsWhileArming(browser);
   await testRcSteeringPersistsAndCombinesWithHeldDrive(browser);
   await testHeldWAndSContinueWithoutRepeatedKeypresses(browser);
@@ -414,6 +415,29 @@ export async function runSerialControlTests(browser) {
   await testFocusVisibilityAndChartSafety(browser);
   await testReadWriteFailuresAndLineLimits(browser);
   await testFanBenchRemainsIsolated(browser);
+}
+
+async function testRcSteeringUsesControlLinkAgeInsteadOfSensorRoundtrip(browser) {
+  const {page}=await openConsole(browser);
+  const rc=(armed=false,age=10)=>snapshot({peer_age_ms:165,control_peer_age_ms:age}, {}, {
+    motion_mode:'manual_rc',manual_throttle_limit:.5,armed,phase:armed?'manual':'idle'
+  });
+  try {
+    await handshake(page,'native',rc());
+    await page.keyboard.press('a');await ack(page,(await request(page,'arm')).seq);
+    await receive(page,rc(true));await page.clock.runFor(100);
+    for(let i=0;i<3;i++) {
+      await receive(page,rc(true));await page.clock.runFor(350);
+      assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:-1},'165ms sensor roundtrip plus350ms delivery age must not cancel fresh control traffic');
+      assert.equal((await frames(page)).some(x=>x.action==='disarm'),false);
+    }
+    await receive(page,rc(true,null));
+    assert.ok(await request(page,'disarm'),'missing authenticated control receipt revokes authority');
+    assert.match(await page.locator('#usb-drive-help').innerText(),/Steering: centre/);
+    const offset=(await frames(page)).length;
+    await receive(page,rc());await page.clock.runFor(100);
+    assert.equal((await frames(page)).slice(offset).some(x=>['arm','drive'].includes(x.action)),false,'radio recovery cannot replay the old angle');
+  }finally{await page.close();}
 }
 
 async function testRcCanCombineInputsWhileArming(browser) {

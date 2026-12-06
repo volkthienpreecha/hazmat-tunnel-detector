@@ -182,6 +182,13 @@
     bootId(state.rover_session) && integer(state.channel,1,11) && state.rover !== null;
   const motion = () => state?.rover?.motion;
   const manualRc = () => motion()?.motion_mode==='manual_rc';
+  const controlRadioFresh = () => {
+    if (!state || !Object.hasOwn(state,'control_peer_age_ms')) return radioFresh();
+    return usbFresh() && integer(state.control_peer_age_ms,0,freshMs) &&
+      state.control_peer_age_ms+clock()-stateAt<=freshMs && bootId(state.rover_session) &&
+      integer(state.channel,1,11) && state.rover!==null;
+  };
+  const localControlRadioFresh = () => manualRc()?controlRadioFresh():radioFresh();
   const steeringIntent = () => manualRc() && rcSteering!==0;
   const controlIntent = () => !!held || steeringIntent();
   const controlModes = ['sensor_guarded','timed_demo','hazard_range_guarded','manual_rc'];
@@ -193,7 +200,7 @@
     return sensor?.distance_valid === true && number(sensor.distance_cm,2,450) &&
       integer(sensor.distance_age_ms,0,freshMs) && sensor.distance_age_ms+clock()-stateAt <= freshMs;
   };
-  const healthyLink = () => portState==='open' && active() && radioFresh() && state.bench===false && (manualRc() || rangeReady()) &&
+  const healthyLink = () => portState==='open' && active() && localControlRadioFresh() && state.bench===false && (manualRc() || rangeReady()) &&
     controlModes.includes(motion()?.motion_mode);
   const healthy = () => healthyLink() && (manualRc() || state.rover.hazard==='normal');
   const driveReady = () => healthy() && arm?.accepted && arm.observed && !stopRequested &&
@@ -210,7 +217,7 @@
     if (!active()) return 'Focus this tab to use local controls.';
     if (!authenticated) return 'Waiting for the USB gateway handshake.';
     if (!usbFresh()) return 'USB telemetry is stale. Driving is disabled.';
-    if (!radioFresh()) return 'Waiting for fresh rover radio telemetry. Driving is disabled.';
+    if (!localControlRadioFresh()) return 'Waiting for fresh rover radio telemetry. Driving is disabled.';
     if (state.bench===true) return fanTest()
       ? 'Driving locked by rover: fan-only mode. Propulsion is disabled.'
       : 'Driving locked by rover: stationary bench mode. Propulsion is disabled.';
@@ -370,6 +377,7 @@
     const rover = item.rover;
     const nullable = (value,valid) => value===null || valid(value);
     return typeof item.usb_connected==='boolean' && typeof item.radio_connected==='boolean' &&
+      (!Object.hasOwn(item,'control_peer_age_ms') || nullable(item.control_peer_age_ms,value=>integer(value,0,Number.MAX_SAFE_INTEGER))) &&
       typeof item.bench==='boolean' && nullable(item.rover_session,bootId) &&
       nullable(item.channel,value=>integer(value,0,11)) &&
       nullable(item.peer_age_ms,value=>integer(value,0,Number.MAX_SAFE_INTEGER)) &&
@@ -643,12 +651,12 @@
     motion().latched===false && motion().armed===false;
   const canArm = () => armConditions() && !arm;
   const canReset = () => healthy() && motion().latched===true && !pendingAction('reset');
-  const canFan = () => active() && radioFresh() && state.rover.fan_installed===true &&
+  const canFan = () => active() && localControlRadioFresh() && state.rover.fan_installed===true &&
     (state.bench===false || (fanTest() && motion()?.latched===false));
   function render() {
     const open = portState==='open';
     const local = usbFresh();
-    const radio = radioFresh();
+    const radio = localControlRadioFresh();
     const rover = radio ? state.rover : null;
     const linkLabel = !supported ? 'Use desktop Chrome on a secure page or open the dashboard through the localhost serial bridge.' :
       portState==='opening' ? 'Opening USB gateway…' : portState==='closing' ? 'Closing USB gateway…' :

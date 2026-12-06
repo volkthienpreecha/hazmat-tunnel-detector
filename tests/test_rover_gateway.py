@@ -184,6 +184,42 @@ class NodeTests(unittest.TestCase):
         state=g.state(1010)
         self.assertFalse(state['radio_connected']);self.assertIsNone(state['rover'])
 
+    def test_authenticated_ack_refreshes_control_age_without_refreshing_sensor_telemetry(self):
+        r,g=self.setup_nodes()
+        r.peer.flush(1550)
+        self.assertIsNotNone(r.peer.send('ack',dict(seq=0,accepted=True,motion=r._snapshot())))
+        r.peer.flush(1550)
+        replay=g.peer.transport.queue[-1]
+        g.step(1550)
+        state=g.state(1550)
+        self.assertIn('control_peer_age_ms',state)
+        self.assertEqual(state['control_peer_age_ms'],0)
+        self.assertGreaterEqual(state['peer_age_ms'],500)
+        self.assertFalse(state['radio_connected'])
+        self.assertFalse(state['rover']['sensors']['distance_valid'])
+        self.assertIsNone(state['rover']['sensors']['distance_cm'])
+        self.assertIsNone(g.cloud_state(1550))
+        # Replayed and unauthenticated traffic must not renew control freshness.
+        g.peer.transport.queue.append(replay);g.step(1650)
+        self.assertEqual(g.state(1650)['control_peer_age_ms'],100)
+        mac,packet=replay
+        g.peer.transport.queue.append((mac,packet[:-1]+bytes([packet[-1]^1])))
+        g.step(1660)
+        self.assertEqual(g.state(1660)['control_peer_age_ms'],110)
+        self.assertEqual(g.state(2050)['control_peer_age_ms'],500)
+        self.assertIsNone(g.cloud_state(2050))
+
+    def test_control_age_is_unavailable_without_authenticated_traffic_or_while_scanning(self):
+        r,g=self.setup_nodes()
+        self.assertIn('control_peer_age_ms',g.state(990))
+        self.assertIsInstance(g.state(990)['control_peer_age_ms'],int)
+        g.scanning=True
+        self.assertIsNone(g.state(990)['control_peer_age_ms'])
+        g.scanning=False;g.peer.invalidate()
+        self.assertIsNone(g.state(1000)['control_peer_age_ms'])
+        r.peer.flush(1000);r.peer.send('hello',{});r.peer.flush(1000);g.step(1000)
+        self.assertIsNone(g.state(1000)['control_peer_age_ms'],'hello alone grants no control freshness')
+
     def test_rearm_after_drive_expiry_does_not_reuse_previous_deadline(self):
         r,g=self.setup_nodes();self.command(1000,'hello');self.run_ticks(1000,1200)
         self.command(1200,'arm');self.run_ticks(1200,1300)
