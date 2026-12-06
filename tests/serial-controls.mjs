@@ -399,6 +399,7 @@ async function testRcSteeringPersistsAndCombinesWithHeldDrive(browser) {
 }
 
 export async function runSerialControlTests(browser) {
+  await testRcCentreActivelyRunsFromIdleAndJoinsPendingSteering(browser);
   await testRcOlderReplyCannotMoveControlFreshnessBackwards(browser);
   await testRcOnlyFreshAcceptedControlRepliesSustainAuthority(browser);
   await testRcAcceptedControlRepliesKeepSteeringThroughDelayedState(browser);
@@ -416,6 +417,40 @@ export async function runSerialControlTests(browser) {
   await testFocusVisibilityAndChartSafety(browser);
   await testReadWriteFailuresAndLineLimits(browser);
   await testFanBenchRemainsIsolated(browser);
+}
+
+async function testRcCentreActivelyRunsFromIdleAndJoinsPendingSteering(browser) {
+  for(const preparingSteer of [false,true]) {
+    const {page}=await openConsole(browser);
+    const rc=(armed=false)=>snapshot({control_peer_age_ms:5}, {}, {motion_mode:'manual_rc',manual_throttle_limit:.5,armed,phase:armed?'manual':'idle'});
+    try {
+      await handshake(page,'native',rc());
+      if(preparingSteer)await page.keyboard.press('a');
+      await page.getByRole('button',{name:'Centre steering',exact:true}).click();
+      const proposed=await request(page,'arm');
+      assert.equal((await frames(page)).filter(x=>x.action==='arm').length,1,'Centre uses one zero-throttle arming gesture');
+      assert.equal((await frames(page)).some(x=>x.action==='disarm'),false,'Centre can replace a pending steering target');
+      await ack(page,proposed.seq);await receive(page,rc(true));await page.clock.runFor(100);
+      const before=(await frames(page)).filter(x=>x.action==='drive').length;
+      for(let i=0;i<12;i++) {
+        await receive(page,rc(true));await page.clock.runFor(100);
+        assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0});
+      }
+      assert.ok((await frames(page)).filter(x=>x.action==='drive').length-before>=12,'Centre must hold a real neutral signal beyond the450ms firmware deadline');
+      if(preparingSteer) {
+        await page.keyboard.down('w');assert.deepEqual((await request(page,'drive')).payload,{throttle:.5,steering:0},'held W can take over a centring gesture');
+        await page.keyboard.up('w');assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0});
+      } else {
+        for(let i=0;i<10;i++){await receive(page,rc(true));await page.clock.runFor(100);}
+        const completed=(await frames(page)).filter(x=>x.action==='drive').length;
+        await receive(page,rc(true));await page.clock.runFor(100);
+        assert.equal((await frames(page)).filter(x=>x.action==='drive').length,completed,'Centre stops renewing after its two-second action');
+      }
+      await receive(page,rc(false));await page.clock.runFor(600);const offset=(await frames(page)).length;
+      await page.getByRole('button',{name:'Centre steering',exact:true}).click();
+      assert.equal((await frames(page)).slice(offset).some(x=>['arm','drive'].includes(x.action)),false,'stale Centre must not queue movement');
+    }finally{await page.close();}
+  }
 }
 
 async function testRcOlderReplyCannotMoveControlFreshnessBackwards(browser) {

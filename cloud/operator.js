@@ -582,18 +582,20 @@
 
   function selectSteering(value) {
     if (!manualRc()) return;
+    if (!driveReady() && !canArm() && !waitingForArm()) { report(driveReason()); render(); return; }
     if (value===0) {
       rcSteering = 0;
-      if (held) renew();
+      if (held?.direction==='forward' || held?.direction==='reverse') renew();
       else {
-        clearInterval(driveTimer);
-        driveTimer = undefined;
-        if (driveReady()) void send('drive',{throttle:0,steering:0},undefined,true);
-        else if (arm && authenticated) void stop();
+        clearHeld();
+        held = {button:$('centre'),direction:'centre',source:'centre',pulseMs:2000};
+        if (driveReady()) renew();
+        else if (!arm) void command('arm');
+        startRenewing();
       }
     } else {
-      if (!driveReady() && !canArm() && !waitingForArm()) { report(driveReason()); render(); return; }
       rcSteering = value;
+      if (held?.direction==='centre') clearHeld();
       if (driveReady()) renew();
       else if (!arm) void command('arm');
       startRenewing();
@@ -603,7 +605,7 @@
 
   function hold(button, source, pulseMs=0) {
     if (held) {
-      if (held.source==='click' && source!=='click') {
+      if ((held.source==='click' || held.source==='centre') && source!=='click') {
         held.button.classList.remove('active');
         held={button,direction:button.dataset.direction,source,pulseMs:0};
         button.classList.add('active');

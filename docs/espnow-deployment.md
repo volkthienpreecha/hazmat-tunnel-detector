@@ -118,9 +118,13 @@ mode, A/D or left/right select a steering angle that remains after key release;
 W/S drive with the selected angle. Steering can change while W/S remain held.
 Releasing W/S stops propulsion and retains steering, including zero-throttle
 renewals between drive actions. C or the central **Centre** button returns
-steering to straight without interrupting held propulsion. Clearing steering
-while idle never arms or starts movement. Connection, focus or peer recovery
-never replays an earlier steering or propulsion intent.
+steering to straight without interrupting held propulsion. When idle, Centre
+requests a two-second centering action with zero throttle, arming if needed.
+Its duration begins only after the accepted rover arm reply and fresh armed
+telemetry. Releasing C does not cancel this finite action. W/S can take over
+immediately, and selecting A/D replaces it with retained steering. Stale links
+and a stop latch block centering. Connection, focus or peer recovery never
+replays an earlier steering or propulsion intent.
 The standalone Arm/Disarm/Reset buttons and timed-inspection panel were removed
 from this view. Existing firmware inspection timing remains unchanged. Keep the
 page focused and the USB gateway connected throughout.
