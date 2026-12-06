@@ -14,8 +14,9 @@ class USBTests(unittest.TestCase):
         self.assertEqual(u.feed(line[8:],10)[0]['action'],'hello');self.assertTrue(u.live(10))
         self.assertEqual(u.feed(self.request(seq=0,action='arm'),20),[])
         self.assertEqual(u.feed(self.request(seq=1,action='arm',gateway='c'*16),20),[])
-        self.assertEqual(u.feed(self.request(seq=1,action='drive',payload=dict(throttle=.3,steering=0)),20),[])
+        self.assertEqual(u.feed(self.request(seq=1,action='drive',payload=dict(throttle=.51,steering=0)),20),[])
         self.assertEqual(u.feed(self.request(seq=2,action='drive',payload=dict(throttle=.2,steering=0)),20)[0]['action'],'drive')
+        self.assertEqual(u.feed(self.request(seq=3,action='drive',payload=dict(throttle=.5,steering=0)),30)[0]['payload']['throttle'],.5)
 
     def test_expiry_changes_challenge_and_cannot_replay_queued_arm(self):
         from firmware.shared.usb import USBSession

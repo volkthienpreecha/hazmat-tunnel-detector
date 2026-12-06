@@ -210,7 +210,7 @@
     if (state.rover.hazard!=='normal') return 'Driving blocked by hazard status: '+title(state.rover.hazard)+'.';
     if (demoActive() || pendingAction('inspect')) return 'Inspection in progress. Manual driving is unavailable.';
     if (arm && (!arm.accepted || !arm.observed)) return 'Waiting for rover arm confirmation and armed telemetry.';
-    if (driveReady()) return 'Ready · Hold WASD, arrow keys, or a direction button. Release to stop. Maximum 20% throttle.';
+    if (driveReady()) return 'Ready · W/S drive; A/D steer in place. Release to stop and centre. Maximum '+Math.round(Math.min(.5,motion().manual_throttle_limit)*100)+'% throttle.';
     if (canArm()) return 'Arm the rover, then hold WASD, arrow keys, or a direction button. Release to stop.';
     return 'Waiting for the rover to disarm before granting new driving authority.';
   }
@@ -434,8 +434,10 @@
   function expandState(item) {
     if (!Object.hasOwn(item,'rover_compact')) return item;
     const a=item.rover_compact;
-    if (!Array.isArray(a) || a.length!==16 || !Array.isArray(a[11]) || a[11].length!==8 || !Array.isArray(a[12]) || a[12].length!==16) return null;
+    if (!Array.isArray(a) || a.length!==16 || !Array.isArray(a[11]) || a[11].length!==8 || !Array.isArray(a[12]) || ![16,17].includes(a[12].length)) return null;
     const m=a[12];
+    const manualLimit=m.length===17?m[16]:.2;
+    if (!number(manualLimit,.01,.5)) return null;
     const bit=value=>Number.isInteger(value) && (value===0 || value===1);
     if (![a[6],a[7],a[8],a[9],a[10]===null?0:a[10],a[15],m[0],m[1],m[6],m[14],m[15]].every(bit) ||
         typeof item.bench!=='boolean' || (a[15]===1)!==item.bench ||
@@ -451,7 +453,7 @@
       fan_installed:a[7]===1,fan_requested:a[8]===1,fan_override:a[9]===1,fan:a[10]===null?null:a[10]===1,
       sensor_status,permit:a[13],probe:a[14],bench:a[15]===1,
       motion:{armed:m[0]===1,latched:m[1]===1,throttle:m[2],steering:m[3],phase:phases[m[4]],reason:'',
-        retreat_enabled:m[6]===1,phase_remaining_ms:m[7],motion_mode:'hazard_range_guarded',manual_throttle_limit:.2,
+        retreat_enabled:m[6]===1,phase_remaining_ms:m[7],motion_mode:'hazard_range_guarded',manual_throttle_limit:manualLimit,
         demo_timing:{forward_ms:m[8],dwell_ms:m[9],max_forward_ms:m[10],max_dwell_ms:m[11]},
         demo_run:{forward_ms:m[12],dwell_ms:m[13],return_enabled:m[14]===1},outputs_enabled:m[15]===1}}};
   }
@@ -502,10 +504,10 @@
     if (!held) return;
     if (!driveReady()) { release(); return; }
     const {direction} = held;
-    const throttle = Math.min(.2,motion().manual_throttle_limit);
+    const throttle = Math.min(.5,motion().manual_throttle_limit);
     void send('drive',{
-      throttle:direction==='reverse' ? -throttle : throttle,
-      steering:direction==='left' ? -.7 : direction==='right' ? .7 : 0
+      throttle:direction==='reverse' ? -throttle : direction==='forward' ? throttle : 0,
+      steering:direction==='left' ? -1 : direction==='right' ? 1 : 0
     },undefined,false,()=>held?.direction===direction && driveReady());
   }
 
@@ -696,6 +698,8 @@
     $('disarm').disabled = !open || !authenticated;
     $('reset').disabled = !canReset();
     for (const button of buttons) button.disabled = !driveReady() || pendingAction('inspect');
+    if ($('throttle-limit')) setText($('throttle-limit'),rover && number(rover.motion.manual_throttle_limit,.01,.5)
+      ? Math.round(rover.motion.manual_throttle_limit*100)+'% throttle cap' : 'Waiting for rover speed limit');
     if ($('drive-reason')) setText($('drive-reason'),driveReason());
     $('fan-on').disabled = $('fan-auto').disabled = !canFan();
     setText($('fan-on'),fanTest()?'Test fan on · 5 s':'Force fan on');

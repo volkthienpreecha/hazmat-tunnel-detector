@@ -239,6 +239,32 @@ async function testDriveAndFocus(browser) {
   } finally { await page.close(); }
 }
 
+async function testIndependentDriveAndSteering(browser) {
+  const {page,errors}=await openConsole(browser);
+  try {
+    await handshake(page);
+    await armButton(page).click();await ack(page,(await request(page,'arm')).seq);
+    await receive(page,{...fixture,rover_compact:[3,21,700,null,70,20,1,1,0,0,0,[1,10,1,10,1,20,8,null],
+      [1,0,0,0,1,0,0,0,8000,5000,10000,30000,8000,5000,0,1,.5],0,0,0]});
+    for(const [key,payload] of [['a',{throttle:0,steering:-1}],['d',{throttle:0,steering:1}],['w',{throttle:.5,steering:0}],['s',{throttle:-.5,steering:0}]]) {
+      await page.keyboard.down(key);
+      assert.deepEqual((await request(page,'drive')).payload,payload,'each key controls only its requested actuator');
+      await page.keyboard.up(key);
+      assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0},'release stops and centres');
+    }
+    const left=page.locator('[data-direction="left"]');
+    await left.hover();await page.mouse.down();
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:-1},'pointer steering does not propel');
+    await page.mouse.up();
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:0,steering:0});
+    assert.match(await page.locator('#usb-throttle-limit').textContent(),/50%/);
+    await receive(page,armedSnapshot());
+    await page.keyboard.down('w');
+    assert.deepEqual((await request(page,'drive')).payload,{throttle:.2,steering:0},'default profile remains at20%');
+    await page.keyboard.up('w');assert.deepEqual(errors,[]);
+  } finally {await page.close();}
+}
+
 async function testSafetyAndFrames(browser) {
   const {page,errors} = await openConsole(browser,390);
   try {
@@ -544,6 +570,7 @@ async function testIsolatedFanBench(browser) {
 }
 
 export async function runSerialControlTests(browser) {
+  await testIndependentDriveAndSteering(browser);
   await testDriveLockReasons(browser);
   await testIsolatedFanBench(browser);
   await testBenchTimingDraft(browser);

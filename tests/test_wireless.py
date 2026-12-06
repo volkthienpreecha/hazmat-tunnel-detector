@@ -19,15 +19,19 @@ class WirelessTests(unittest.TestCase):
         state=dict(hazard='normal',temperature_c=23.3125,gas_raw=65534,gas_uv=3299999,fan_installed=True,
                    fan=True,fan_requested=True,fan_override=False,sensors=dict(distance_cm=449.99,distance_valid=True,distance_age_ms=499),
                    sensor_status=dict(temperature=dict(state='ok',age_ms=1999),gas=dict(state='ok',age_ms=0),distance=dict(state='ok',age_ms=499),fan=dict(state='commanded_only',age_ms=None)),
-                   motion=dict(armed=True,latched=False,throttle=.2,steering=-1,phase='inspect',reason='autonomous inspection',retreat_enabled=False,
+                   motion=dict(armed=True,latched=False,throttle=.5,steering=-1,manual_throttle_limit=.5,phase='manual',reason='manual',retreat_enabled=False,
                      phase_remaining_ms=99999,demo_timing=dict(forward_ms=8000,dwell_ms=5000,max_forward_ms=10000,max_dwell_ms=30000),
                      demo_run=dict(forward_ms=8000,dwell_ms=5000,return_enabled=False),outputs_enabled=True))
         for kind,data in (('telemetry',state),('ack',dict(seq=2147483646,accepted=True,motion=state['motion'])),('inspect',dict(forward_ms=8000,dwell_ms=5000,return_enabled=False,permit=9))):
             packet=encode_packet(kind,A,B,2147483646,data,KEY)
             self.assertLessEqual(len(packet),250)
             result=decode_packet(packet,KEY,B)['data']
-            if kind=='telemetry':self.assertEqual(result['gas_raw'],65534);self.assertAlmostEqual(result['temperature_c'],23.3125,places=3)
-            if kind=='ack':self.assertTrue(result['accepted']);self.assertEqual(result['seq'],2147483646)
+            if kind=='telemetry':
+                self.assertEqual(result['gas_raw'],65534);self.assertAlmostEqual(result['temperature_c'],23.3125,places=3)
+                self.assertEqual(result['motion']['manual_throttle_limit'],.5);self.assertEqual(result['motion']['throttle'],.5)
+            if kind=='ack':
+                self.assertTrue(result['accepted']);self.assertEqual(result['seq'],2147483646)
+                self.assertEqual(result['motion']['manual_throttle_limit'],.5)
 
     def test_no_raw_strings_nan_or_malformed_packet_can_be_command(self):
         from firmware.shared.wireless import encode_packet,decode_packet

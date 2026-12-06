@@ -105,7 +105,7 @@ temperature/range diagnostics may run. Missing gas/fan data stay unavailable.
 Arming and reset requests are rejected in bench mode; emergency stop and disarm
 remain available for communication checks.
 
-For the demo, open the localhost dashboard served by the serial bridge below,
+For local control, open the localhost dashboard served by the serial bridge below,
 then click **Connect USB gateway**. The Vercel page remains optional for cloud
 monitoring or direct Web Serial use. Select the external gateway for Web Serial. The panel reports USB handshake, radio age, channel,
 rover state and acknowledgments. A queued USB reply is distinct from an accepted
@@ -124,9 +124,26 @@ WASD/arrows renew held manual commands at 100 ms; release commands zero throttle
 The manual-drive panel explains the current lockout. Fan-only or stationary
 bench mode disables arming and movement even when sensor telemetry is live.
 An accepted arm reply must also be followed by fresh armed rover telemetry.
-The manual throttle cap remains 20%; a successful 50% isolated wheel test does
-not change that limit or commission driving. Verify the motor stall current,
-driver capacity and physical stopping checks before changing actuator permissions.
+W/S and up/down drive forward/reverse with centred steering. A/D and left/right
+steer with zero propulsion. Releasing stops propulsion and centres steering.
+The rover advertises its manual throttle cap: the public default remains 20%,
+and an explicitly configured private `manual_throttle_limit` may be at most 50%.
+Motor channel PWM caps still apply independently. The supervised assembled-rover
+test profile uses the previously tested 50% setting; this does not establish
+motor stall current, driver thermal capacity or ground-driving readiness.
+Automatic inspection and return speeds remain unchanged. Verify physical
+stopping and electrical capacity before unrestricted operation.
+Steering uses the configured `servo_min_us` / `servo_max_us` endpoints at 50 Hz.
+A nominal 45° target is not a measured angle: the actual servo/linkage response
+requires calibration and a clear mechanical range. Previously verified attached
+endpoints were 1400–1600µs; the requested wider 1000–2000µs test profile remains
+physically unverified. Hold briefly and release if it binds or reaches a stop.
+The current private test profile was enabled only after the operator explicitly
+authorized overriding the earlier pre-verification confirmation rule. Its saved
+confirmation flags express that test authorization; they are not evidence of
+measured steering angles, verified stall current or physical stopping under load.
+It starts disarmed and uses a 60-second startup gas warmup; the fan may run
+automatically while warming or when an environmental alarm is active.
 Keyboard focus inside a trend chart navigates samples without driving;
 Space/Escape still triggers emergency stop.
 Space/Escape or the emergency-stop button latches stop. Focus loss, hidden page,

@@ -69,18 +69,19 @@ def _json(value):
 
 def _motion(m):
     p=m.get('demo_timing',{});r=m.get('demo_run',{})
-    return [int(m.get('armed') is True),int(m.get('latched') is True),_float(m.get('throttle',0),-.2,.2),
+    return [int(m.get('armed') is True),int(m.get('latched') is True),_float(m.get('throttle',0),-.5,.5),
             _float(m.get('steering',0),-1,1),_code(PHASES,m.get('phase')),_code(REASONS,m.get('reason')),
             int(m.get('retreat_enabled') is True),m.get('phase_remaining_ms',0),
             p.get('forward_ms',8000),p.get('dwell_ms',5000),p.get('max_forward_ms',10000),p.get('max_dwell_ms',30000),
-            r.get('forward_ms',8000),r.get('dwell_ms',5000),int(r.get('return_enabled') is True),int(m.get('outputs_enabled') is True)]
+            r.get('forward_ms',8000),r.get('dwell_ms',5000),int(r.get('return_enabled') is True),int(m.get('outputs_enabled') is True),
+            _float(m.get('manual_throttle_limit',.2),.01,.5)]
 
 
 def _unmotion(a):
-    if not isinstance(a,list) or len(a)!=16:raise ValueError('invalid motion')
-    m=dict(armed=_flag(a[0]),latched=_flag(a[1]),throttle=_float(a[2],-.2,.2),steering=_float(a[3],-1,1),
+    if not isinstance(a,list) or len(a) not in (16,17):raise ValueError('invalid motion')
+    m=dict(armed=_flag(a[0]),latched=_flag(a[1]),throttle=_float(a[2],-.5,.5),steering=_float(a[3],-1,1),
            phase=_enum(PHASES,a[4]),reason=_enum(REASONS,a[5]),retreat_enabled=_flag(a[6]),
-           phase_remaining_ms=_integer(a[7],0,120000),motion_mode='hazard_range_guarded',manual_throttle_limit=.2,
+           phase_remaining_ms=_integer(a[7],0,120000),motion_mode='hazard_range_guarded',manual_throttle_limit=.2 if len(a)==16 else _float(a[16],.01,.5),
            demo_timing=dict(forward_ms=_integer(a[8],100,120000),dwell_ms=_integer(a[9],100,30000),
                             max_forward_ms=_integer(a[10],100,120000),max_dwell_ms=_integer(a[11],100,30000)),
            demo_run=dict(forward_ms=_integer(a[12],1,120000),dwell_ms=_integer(a[13],100,30000),return_enabled=_flag(a[14])),
@@ -123,7 +124,7 @@ def _unstate(a):
 
 
 def _payload(kind,d):
-    if kind=='drive':return [_float(d.get('throttle'),-.2,.2),_float(d.get('steering'),-1,1),_integer(d.get('permit'),0,2147483646)]
+    if kind=='drive':return [_float(d.get('throttle'),-.5,.5),_float(d.get('steering'),-1,1),_integer(d.get('permit'),0,2147483646)]
     if kind=='heartbeat':return [int(d.get('operator_online') is True),_integer(d.get('permit'),0,2147483646),_integer(d.get('probe',0),0,2147483646)]
     if kind=='fan':
         if type(d.get('on')) is not bool:raise ValueError('fan must be boolean')
@@ -142,7 +143,7 @@ def _unpayload(kind,a):
     if not isinstance(a,list):raise ValueError('payload must be array')
     if kind=='telemetry':return _unstate(a)
     if kind=='ack' and len(a)==3:return dict(seq=_integer(a[0],0,2147483646),accepted=_flag(a[1]),motion=_unmotion(a[2]))
-    if kind=='drive' and len(a)==3:return dict(throttle=_float(a[0],-.2,.2),steering=_float(a[1],-1,1),permit=_integer(a[2],0,2147483646))
+    if kind=='drive' and len(a)==3:return dict(throttle=_float(a[0],-.5,.5),steering=_float(a[1],-1,1),permit=_integer(a[2],0,2147483646))
     if kind=='heartbeat' and len(a)==3:return dict(operator_online=_flag(a[0]),permit=_integer(a[1],0,2147483646),probe=_integer(a[2],0,2147483646))
     if kind=='fan' and len(a)==2:return dict(on=_flag(a[0]),permit=_integer(a[1],0,2147483646))
     if kind=='inspect' and len(a)==4:return dict(forward_ms=_integer(a[0],100,120000),dwell_ms=_integer(a[1],100,30000),return_enabled=_flag(a[2]),permit=_integer(a[3],0,2147483646))

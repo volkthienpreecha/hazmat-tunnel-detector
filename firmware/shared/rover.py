@@ -19,6 +19,7 @@ def validate_rover(c):
     if c.get('motor_driver')!='TB6612FNG' or c.get('motor_layout')!='dual_channel' or c.get('motor_standby_mode')!='hardwired_high':
         raise ValueError('combined rover requires dual-channel TB6612 with STBY tied to3.3V')
     validate_motors(c);validate_servo(c);timing_profile(c.get('demo_timing'));safety_limits(c.get('safety'));temperature_thresholds(c)
+    if not number(c.get('manual_throttle_limit',.2),.01,.5):raise ValueError('manual throttle limit must be .01..0.5')
     if c.get('motor_reversal_dead_ms',100)<100:raise ValueError('rover requires at least100ms motor reversal delay')
     if c.get('temperature_model')!='DS18B20' or c.get('ultrasonic_model')!='RCWL-1601' or c.get('ultrasonic_location')!='hazard':
         raise ValueError('select existing onboard temperature and distance wiring')
@@ -86,6 +87,7 @@ class RoverNode:
         self.c,self.hardware,self.peer=c,hardware,peer;self.bench=hardware.bench;self.fan_test=c.get('rover_mode')=='fan_test'
         self.motion=Motion(c.get('allow_clear_path_retreat',False),c.get('inspection_ms',5000),c.get('turnaround_ms',500),
                            c.get('safety'),'hazard_range_guarded',c.get('demo_timing'))
+        self.motion.manual_limit=c.get('manual_throttle_limit',.2)
         warning,danger=(30000,45000) if self.bench and c.get('gas_warning_raw') is None and c.get('gas_danger_raw') is None else gas_thresholds(c)
         temp_warning,temp_danger=temperature_thresholds(c)
         self.hazard=Hazard(0 if self.bench else c.get('gas_warmup_ms',60000),warning,danger,temp_warning,temp_danger)

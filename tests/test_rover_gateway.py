@@ -20,6 +20,12 @@ def rover_config():
                 radio=dict(peer_mac='020000000002',pmk='11'*16,lmk='22'*16,auth_key=KEY.hex(),channel=6))
 
 class HardwareTests(unittest.TestCase):
+    def test_manual_ceiling_is_validated_before_gpio(self):
+        from firmware.shared.rover import RoverHardware
+        for limit in (0,.51,True,None,float('nan')):
+            c=rover_config();c['manual_throttle_limit']=limit;machine=FakeMachine()
+            with self.subTest(limit=limit),self.assertRaises(ValueError):RoverHardware(c,machine,Clock())
+            self.assertEqual(machine.events,[])
     def test_rover_bench_inert_and_combined_pin_conflicts_rejected(self):
         from firmware.shared.rover import RoverHardware
         c=rover_config();machine=FakeMachine();h=RoverHardware(c,machine,Clock())
@@ -104,6 +110,16 @@ class Sensors:
     def safe(self):pass
 
 class NodeTests(unittest.TestCase):
+    def test_configured_manual_half_duty_keeps_obstacle_and_default_limits(self):
+        for limit,expected in ((.5,.5),(.2,0)):
+            r,g=self.setup_nodes(manual_throttle_limit=limit)
+            self.command(1000,'hello');self.run_ticks(1000,1200)
+            self.command(1200,'arm');self.run_ticks(1200,1300)
+            self.command(1300,'drive',dict(throttle=.5,steering=0));self.run_ticks(1300,1400)
+            self.assertEqual(r.motion.throttle,expected)
+            self.assertEqual(r.motion.snapshot()['manual_throttle_limit'],limit)
+            self.hardware.distance=10;self.run_ticks(1400,1500)
+            self.assertFalse(r.motion.armed);self.assertEqual(r.motion.throttle,0)
     def setup_nodes(self,**settings):
         from firmware.shared.rover import RoverNode
         from firmware.shared.operator import OperatorGateway

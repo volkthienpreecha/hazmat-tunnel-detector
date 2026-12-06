@@ -1,6 +1,7 @@
 {
   "role": "rover",
   "hardware_confirmed": false,
+  "manual_throttle_limit": 0.2,
   "allow_clear_path_retreat": false,
   "inspection_ms": 5000,
   "turnaround_ms": 500,

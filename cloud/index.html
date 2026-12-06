@@ -40,7 +40,7 @@
         <p class="usb-event" id="usb-result" role="status">Waiting for the gateway handshake.</p>
         <div class="usb-controls">
           <section class="usb-control" aria-labelledby="usb-drive-title">
-            <div class="section-heading"><h4 id="usb-drive-title">Manual drive</h4><p class="usb-note">20% throttle cap</p></div>
+            <div class="section-heading"><h4 id="usb-drive-title">Manual drive</h4><p class="usb-note" id="usb-throttle-limit">Waiting for rover speed limit</p></div>
             <p id="usb-drive-reason" class="usb-note" role="status"></p>
             <div class="usb-buttons">
               <button type="button" id="usb-arm" disabled>Arm rover</button>
@@ -49,12 +49,12 @@
             </div>
             <div class="drive-pad" aria-label="Hold a direction to drive">
               <button type="button" class="drive forward" data-direction="forward" aria-label="Drive forward" disabled>↑</button>
-              <button type="button" class="drive left" data-direction="left" aria-label="Drive left" disabled>←</button>
+              <button type="button" class="drive left" data-direction="left" aria-label="Steer left" disabled>←</button>
               <div class="pad-center" aria-hidden="true">W A S D</div>
-              <button type="button" class="drive right" data-direction="right" aria-label="Drive right" disabled>→</button>
+              <button type="button" class="drive right" data-direction="right" aria-label="Steer right" disabled>→</button>
               <button type="button" class="drive reverse" data-direction="reverse" aria-label="Drive backward" disabled>↓</button>
             </div>
-            <p class="drive-help">Hold WASD, an arrow key, or a direction button. Release to stop.</p>
+            <p class="drive-help">Hold W/S or ↑/↓ to drive. Hold A/D or ←/→ to steer without driving. Release to stop and centre. Steering angle follows the rover’s configured pulse limits; physical calibration is required.</p>
           </section>
           <section class="usb-control" aria-labelledby="usb-demo-title">
             <div class="section-heading"><h4 id="usb-demo-title">Timed inspection</h4></div>

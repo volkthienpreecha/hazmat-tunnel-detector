@@ -30,7 +30,7 @@ def _hex(value):return isinstance(value,str) and len(value)==16 and all(c in '01
 def valid_payload(action,p):
     if not isinstance(p,dict):return False
     if action=='hello':return set(p)=={'challenge'} and isinstance(p['challenge'],str) and len(p['challenge'])<=64
-    if action=='drive':return set(p)=={'throttle','steering'} and number(p['throttle'],-.2,.2) and number(p['steering'],-1,1)
+    if action=='drive':return set(p)=={'throttle','steering'} and number(p['throttle'],-.5,.5) and number(p['steering'],-1,1)
     if action=='fan':return set(p)=={'on'} and type(p['on']) is bool
     if action=='inspect':return (set(p)=={'forward_ms','dwell_ms','return_enabled'} and type(p['return_enabled']) is bool
                                 and type(p['forward_ms']) is int and 100<=p['forward_ms']<=120000
