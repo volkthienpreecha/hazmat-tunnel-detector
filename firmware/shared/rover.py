@@ -87,8 +87,9 @@ class RoverHardware:
 
 
 class RoverNode:
-    def __init__(self,c,hardware,peer):
+    def __init__(self,c,hardware,peer,clock=None):
         self.c,self.hardware,self.peer=c,hardware,peer;self.bench=hardware.bench;self.fan_test=c.get('rover_mode')=='fan_test'
+        self.clock=clock
         self.manual_rc=c.get('motion_mode','hazard_range_guarded')=='manual_rc'
         self.motion=Motion(c.get('allow_clear_path_retreat',False),c.get('inspection_ms',5000),c.get('turnaround_ms',500),
                            c.get('safety'),c.get('motion_mode','hazard_range_guarded'),c.get('demo_timing'))
@@ -155,6 +156,11 @@ class RoverNode:
         if self.last_sample is None or elapsed(now,self.last_sample)>=100:
             try:self.local=self.hardware.read()
             except Exception:self.local={}
+            if self.clock is not None:
+                now=self.clock()
+                # Reads can block. Check leases and stamp new radio packets
+                # against completion time rather than the pre-read loop time.
+                peer.flush(now)
             self.last_sample=now;self.hazard.update(now,self.local.get('gas_raw'),self.local.get('temperature_c'))
         operator=self.operator_at is not None and elapsed(now,self.operator_at)<250
         current=self.state(now)

@@ -17,7 +17,7 @@ async def rover_main(config=None):
     try:
         hardware=RoverHardware(c);radio=EspNowTransport(c)
         peer=RadioPeer(radio,radio.options['peer_mac'],radio.options['auth_key'],os.urandom(8))
-        node=RoverNode(c,hardware,peer);recovery=RadioRecovery(radio);watchdog=machine.WDT(timeout=2000)
+        node=RoverNode(c,hardware,peer,time.ticks_ms);recovery=RadioRecovery(radio);watchdog=machine.WDT(timeout=2000)
         while True:
             now=time.ticks_ms();node.step(now);recovery.step(now,peer,node.motion.armed)
             watchdog.feed();await asyncio.sleep_ms(10)
