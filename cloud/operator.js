@@ -187,6 +187,8 @@
     bootId(state.rover_session) && integer(state.channel,1,11) && state.rover !== null;
   const motion = () => state?.rover?.motion;
   const manualRc = () => motion()?.motion_mode==='manual_rc';
+  // The rover linkage turns opposite to the UI's left/right coordinates.
+  const steeringCommand = value => manualRc() && value!==0 ? -value : value;
   const controlAckFresh = () => authenticated && controlAck &&
     controlAck.rover===state?.rover_session && controlAck.channel===state?.channel &&
     clock()-controlAck.at<=freshMs;
@@ -562,7 +564,7 @@
 
   function release() {
     if (!clearHeld()) return;
-    if (driveReady()) void send('drive',{throttle:0,steering:manualRc()?rcSteering:0},undefined,true);
+    if (driveReady()) void send('drive',{throttle:0,steering:steeringCommand(manualRc()?rcSteering:0)},undefined,true);
     else if (authenticated && !waitingForArm()) void stop();
     render();
   }
@@ -584,7 +586,7 @@
     const steering = manualRc() ? rcSteering : direction==='left' ? -1 : direction==='right' ? 1 : 0;
     void send('drive',{
       throttle:direction==='reverse' ? -throttle : direction==='forward' ? throttle : 0,
-      steering
+      steering:steeringCommand(steering)
     },seq=>{
       if (!manualRc()) return;
       for (const [key,value] of controlRequests) if (clock()-value.at>freshMs) controlRequests.delete(key);
