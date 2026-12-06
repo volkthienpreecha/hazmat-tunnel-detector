@@ -399,6 +399,7 @@ async function testRcSteeringPersistsAndCombinesWithHeldDrive(browser) {
 }
 
 export async function runSerialControlTests(browser) {
+  await testGatewayRecoveryRequiresFreshGesture(browser);
   await testRcCentreActivelyRunsFromIdleAndJoinsPendingSteering(browser);
   await testRcOlderReplyCannotMoveControlFreshnessBackwards(browser);
   await testRcOnlyFreshAcceptedControlRepliesSustainAuthority(browser);
@@ -417,6 +418,26 @@ export async function runSerialControlTests(browser) {
   await testFocusVisibilityAndChartSafety(browser);
   await testReadWriteFailuresAndLineLimits(browser);
   await testFanBenchRemainsIsolated(browser);
+}
+
+async function testGatewayRecoveryRequiresFreshGesture(browser) {
+  const {page,errors}=await openConsole(browser);
+  const next='7123456789abcdef';
+  try {
+    await handshake(page);await arm(page);await page.keyboard.down('w');
+    assert.equal((await request(page,'drive')).payload.throttle,.2);
+    await receive(page,{v:1,type:'hello',gateway_session:next,challenge:'8123456789abcdef'});
+    const hello=await request(page,'hello');await ack(page,hello.seq,'queued',true,next);
+    const from=(await frames(page)).length;
+    await receive(page,snapshot({gateway_session:next}));await page.clock.runFor(200);
+    assert.equal((await frames(page)).slice(from).some(item=>['arm','drive'].includes(item.action)),false,
+      'automatic radio recovery must not replay a held movement');
+    await page.keyboard.up('w');await page.keyboard.down('w');
+    const renewed=await request(page,'arm');assert.equal(renewed.gateway_session,next);
+    await ack(page,renewed.seq,'rover',true,next);await receive(page,armedSnapshot({gateway_session:next}));
+    await page.clock.runFor(100);assert.equal((await request(page,'drive')).payload.throttle,.2);
+    await page.keyboard.up('w');assert.deepEqual(errors,[]);
+  }finally{await page.close();}
 }
 
 async function testRcCentreActivelyRunsFromIdleAndJoinsPendingSteering(browser) {

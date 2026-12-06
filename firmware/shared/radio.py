@@ -66,6 +66,35 @@ class RadioRecovery:
         return changed
 
 
+class LinkRecovery:
+    """Restart a lost link after3s; failed attempts back off to30s.
+
+    This never extends an operator/drive lease or treats a HELLO as live traffic.
+    The caller must discard control authority and choose new boot nonces.
+    """
+    def __init__(self):self.reference=None;self.delay=3000
+
+    def due(self,now,last_rx,scanning=False):
+        if scanning:
+            self.reference=now;return False
+        if last_rx is not None and elapsed(now,last_rx)<500:
+            self.reference=last_rx;self.delay=3000;return False
+        if self.reference is None:self.reference=now
+        if elapsed(now,self.reference)<self.delay:return False
+        self.reference=now;self.delay=min(self.delay*2,30000)
+        return True
+
+
+class OfflineRadio:
+    """Inert transport while a failed driver initialization waits for retry."""
+    def __init__(self,c):
+        self.options=radio_options(c);self.channel=self.options['channel'];self.sta=None
+    def send(self,data):return False
+    def recv(self):return None,None
+    def set_channel(self,channel):return False
+    def close(self):pass
+
+
 class IdleWifi:
     """No association/reassociation scan while an operator is connected."""
     def __init__(self,sta,cloud,fallback_channel):

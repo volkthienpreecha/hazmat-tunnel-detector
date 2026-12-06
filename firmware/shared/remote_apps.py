@@ -1,13 +1,25 @@
 """New external-gateway entrypoints. Legacy Hazard/Motion startup is preserved."""
 import asyncio
 import os
-from .radio import EspNowTransport,RadioRecovery,IdleWifi,radio_options
+from .radio import EspNowTransport,RadioRecovery,LinkRecovery,OfflineRadio,IdleWifi,radio_options
 from .wireless import RadioPeer
 from .runtime import load_config
 from .rover import RoverHardware,RoverNode
 from .operator import OperatorGateway
 from .usb import USBSession,StdioUSB
 from .boards import profile
+
+
+def restart_peer(c,radio):
+    # A fresh nonce is required before clearing the receiver's replay history.
+    radio.close()
+    try:replacement=EspNowTransport(c)
+    except OSError:replacement=OfflineRadio(c)
+    try:
+        peer=RadioPeer(replacement,replacement.options['peer_mac'],replacement.options['auth_key'],os.urandom(8))
+    except BaseException:
+        replacement.close();raise
+    return replacement,peer
 
 
 async def rover_main(config=None):
@@ -17,9 +29,15 @@ async def rover_main(config=None):
     try:
         hardware=RoverHardware(c);radio=EspNowTransport(c)
         peer=RadioPeer(radio,radio.options['peer_mac'],radio.options['auth_key'],os.urandom(8))
-        node=RoverNode(c,hardware,peer,time.ticks_ms);recovery=RadioRecovery(radio);watchdog=machine.WDT(timeout=2000)
+        node=RoverNode(c,hardware,peer,time.ticks_ms);recovery=RadioRecovery(radio);lost=LinkRecovery();watchdog=machine.WDT(timeout=2000)
         while True:
-            now=time.ticks_ms();node.step(now);recovery.step(now,peer,node.motion.armed)
+            now=time.ticks_ms();node.step(now);now=time.ticks_ms()
+            if lost.due(now,peer.last_rx):
+                hardware.safe()
+                radio,peer=restart_peer(c,radio)
+                # A new node starts disarmed with no permits, drive or fan intent.
+                node=RoverNode(c,hardware,peer,time.ticks_ms);recovery=RadioRecovery(radio)
+            else:recovery.step(now,peer,node.motion.armed)
             watchdog.feed();await asyncio.sleep_ms(10)
     finally:
         if hardware is not None:hardware.safe()
@@ -45,16 +63,27 @@ async def gateway_main(config=None):
         if isinstance(c.get('cloud'),dict) and c['cloud'].get('enabled') is True:
             from .telemetry import start
             cloud=start(c,time)
-        watchdog=machine.WDT(timeout=2000);last_state=last_hello=last_cloud=None
+        watchdog=machine.WDT(timeout=2000);last_state=last_hello=last_cloud=None;lost=LinkRecovery()
         while True:
             data=endpoint.read()
             now=time.ticks_ms()
             gateway.feed_usb(data,now)
             armed=gateway.remote is not None and gateway.remote['motion'].get('armed') is True
-            try:wifi.step(now,session.live(now),armed)
+            try:
+                if radio.sta is not None:wifi.step(now,session.live(now),armed)
             except OSError:
                 gateway._disarm();wifi.started=None;radio.sta.disconnect();radio.set_channel(radio.options['channel'])
             gateway.scanning=wifi.scanning;gateway.step(now)
+            if lost.due(now,peer.last_rx,wifi.scanning):
+                gateway._disarm();peer.flush(now)
+                radio,peer=restart_peer(c,radio)
+                session=USBSession(os.urandom(8).hex(),lambda:os.urandom(8).hex())
+                gateway=OperatorGateway(peer,session)
+                wifi=IdleWifi(radio.sta,c.get('cloud'),radio.options['channel'])
+                # Preserve a partial USB line's framing, discard unsent old ACKs.
+                endpoint.queue=[];endpoint.state=None
+                last_state=last_hello=last_cloud=None
+                if cloud is not None:cloud.latest=None
             while session.responses:endpoint.offer(session.responses.pop(0))
             if last_hello is None or time.ticks_diff(now,last_hello)>=500:
                 endpoint.offer(session.hello());last_hello=now

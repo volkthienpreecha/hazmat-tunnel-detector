@@ -345,3 +345,18 @@ its app with Ctrl-C, and restore that board's verified backup contents with
 `main.py` last. Restore the matching private config and certificate. Soft reboot
 and verify actual sensors/cloud before any further change. Do not overwrite one
 board with the other board's config or publish pairing keys, Wi-Fi or AIO secrets.
+
+## Automatic link recovery
+
+Both production ESP-NOW applications rebuild their radio and communication session
+after three seconds without authenticated peer traffic. Failed attempts back off
+to 6, 12, 24 and at most 30 seconds. Fresh traffic restores the initial delay;
+an intentional gateway Wi-Fi scan defers recovery. A transient radio initialization
+failure stays offline while servicing USB and the watchdog until the next retry.
+
+Recovery uses new boot nonces and clears queued commands, permits and operator
+ownership. Rover outputs are stopped before recovery; the new rover session starts
+disarmed. The dashboard handshakes automatically over the existing USB connection,
+but driving requires a new button/key press. Existing operator, drive and watchdog
+timeouts remain unchanged. There are no periodic restarts of a healthy connection.
+This can recover a stalled radio/session; it cannot supply power to an unpowered rover.
