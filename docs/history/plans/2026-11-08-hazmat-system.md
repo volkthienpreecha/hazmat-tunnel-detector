@@ -1,11 +1,10 @@
 # Hazmat System Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox syntax for tracking.
 
 **Goal:** Build both controller applications, offline dashboard, autonomous demo and simulator.
 **Architecture:** Shared MicroPython-compatible control core; board-specific adapters; ESP32 gateway and CPython simulator expose the same HTTP API.
 **Tech Stack:** Python stdlib, MicroPython, browser HTML/CSS/JavaScript.
-**Spec:** docs/superpowers/specs/2026-11-08-hazmat-system-design.md
+**Spec:** docs/history/specs/2026-11-08-hazmat-system-design.md
 
 ## Global Constraints
 - 200 ms peer heartbeat, 1000 ms peer timeout, 500 ms manual motion lease.

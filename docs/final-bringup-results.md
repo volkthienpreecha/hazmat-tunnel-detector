@@ -268,4 +268,4 @@ freshness regressions passed, along with API/transport and local/cloud browser
 checks. Independent review found no release-blocking issue. The actual page
 showed fresh ESP-NOW data around31.8C, gas1248 raw and Normal with Gas uncalibrated.
 That is live-path evidence; physical35C/40C/alcohol threshold crossings were not
-performed by the agent and no calibrated gas concentration is claimed.
+performed during that session, and no calibrated gas concentration is claimed.

@@ -1,11 +1,10 @@
 # Motion Bring-up Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** USB-only Motion diagnostics and safe two-board UART with reproducible evidence.
 **Architecture:** Explicit communication-only bench option bypasses actuator creation; real Peer framing remains shared. Standalone disconnected signal probes are separately packaged.
 **Tech Stack:** MicroPython1.28/1.29, Python unittest, mpremote, existing web tests.
-**Spec:** docs/superpowers/specs/2026-12-04-motion-bringup.md
+**Spec:** docs/history/specs/2026-12-04-motion-bringup.md
 
 ## Global Constraints
 - No movement, hardware/bench confirmations remain false; preserve Hazard credentials and sensing.

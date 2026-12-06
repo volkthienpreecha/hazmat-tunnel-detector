@@ -1,11 +1,10 @@
 # Final hardware bring-up implementation plan
 
-> **For agentic workers:** Use superpowers:executing-plans for tightly coupled rover/gateway/UI changes; one fresh final review, no parallel edits to shared core.
 
 **Goal:** Correct dual-channel firmware, isolated actuator testing and usable local controls on the identified pair.
 **Architecture:** Existing MicroPython rover, encryptedESP-NOW, USBgateway and localhostpanel. Sensorbench first; explicitfan-onlybench, short standalone servo/channel tests; normalproduction gates retained.
 **Tech Stack:** MicroPython1.28/1.29,stdlibPython/mpremote/pyserial,vanillaJS/Chromium.
-**Spec:** docs/superpowers/specs/2026-12-04-final-bringup.md
+**Spec:** docs/history/specs/2026-12-04-final-bringup.md
 
 ## Constraints
 - MotorA16/17/18, B8/14/15, STBYhardwired3.3V, servo35/TFTdisabled, fan9.

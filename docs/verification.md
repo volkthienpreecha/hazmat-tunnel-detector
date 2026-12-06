@@ -2,7 +2,7 @@
 
 ## Diagram-only inventory alignment (base cd02c5a)
 
-The user prioritizes the supplied diagram and explicitly confirms no ultrasonic/IMU/INA219 is present. Current configuration supersedes the earlier dual-channel/GPIO14 assumptions; see `docs/superpowers/specs/2026-12-02-diagram-only-spec.md`.
+The user prioritizes the supplied diagram and explicitly confirms no ultrasonic/IMU/INA219 is present. Current configuration supersedes the earlier dual-channel/GPIO14 assumptions; see `docs/history/specs/2026-12-02-diagram-only-spec.md`.
 
 - `python3 -m unittest discover -s tests -q`: 98 passing tests after final review repairs. New adapter/mode regressions were observed RED before implementation. Shared channel A and hardwired standby do not allocate GPIO14 or channel B. Tests cover mixed-layout rejection before writes, shared inversion/limit, invalid independent commands stopping output, reversal delay, PWM/setup cleanup and bounded shared bench pulse.
 - Explicit timed-demo configuration requires its local confirmation, at most5s entry and manual20% limit. Real Hardware+MotionNode tests verify startup without absent sensors, null telemetry, full bounded trip, hazard ventilation, peer timeout, read error, manual expiry and latched estop. Legacy missing-sensor failure and guarded tests remain green. Optional reverse still uses elapsed entry time and is disabled in public profiles.
@@ -14,7 +14,7 @@ The user prioritizes the supplied diagram and explicitly confirms no ultrasonic/
 
 ## 2026-12-02 revised diagram integration
 
-Supersedes the previous physical inventory for the new build. See `docs/superpowers/specs/2026-12-02-revised-diagram-spec.md` and `docs/diagram-corrections.md`.
+Supersedes the previous physical inventory for the new build. See `docs/history/specs/2026-12-02-revised-diagram-spec.md` and `docs/diagram-corrections.md`.
 
 - `python3 -m unittest discover -s tests -q`: 85 tests passing after final review repairs. New tests were observed failing before implementation for TB6612 standby and DS18B20 conversion, including a regression proving the 750ms wait starts after the conversion command completes.
 - Adapter tests cover standby low before PWM setup, stop/fault/setup cleanup, reversal dead time, independent bounded bench operation, strict standby pin validation, DS conversion across tick rollover, cached in-flight values, stale conversion restart, CRC/error cache invalidation, missing/multiple/wrong-family probes, invalid/power-up temperature values and fan-on during pending temperature.
@@ -28,7 +28,7 @@ Supersedes the previous physical inventory for the new build. See `docs/superpow
 ## 2026-12-02 selected physical hardware adaptation
 
 Base revision: c0ab3676d302f4a6cb3b689c0b06e6b34a434fed. The supplied implementation
-spec is recorded in `docs/superpowers/specs/2026-12-02-final-hardware-spec.md`.
+spec is recorded in `docs/history/specs/2026-12-02-final-hardware-spec.md`.
 
 - `python3 -m unittest discover -s tests -q`: 75 passing tests. New hardware
   fakes exercise L298N direction/PWM, independent inversion, duty limits,

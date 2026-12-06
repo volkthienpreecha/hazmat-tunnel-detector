@@ -1,6 +1,5 @@
 # Timed Tunnel Trip Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Add bounded normal entry, stopped turnaround and timed reverse exit.
 
@@ -10,7 +9,7 @@ simulator and dashboard phase telemetry.
 
 **Tech Stack:** MicroPython, CPython unittest, static JavaScript, Playwright.
 
-**Spec:** docs/superpowers/specs/2026-12-02-timed-tunnel-trip-design.md
+**Spec:** docs/history/specs/2026-12-02-timed-tunnel-trip-design.md
 
 ## Global Constraints
 

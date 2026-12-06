@@ -1,6 +1,5 @@
 # Local live ESP-NOW dashboard implementation plan
 
-> **For agentic workers:** Use superpowers:executing-plans for this coupled, small change; one fresh final review of its diff.
 
 **Goal:** Show all actual sensor readings on the localhost operator dashboard without Vercel, Adafruit IO or internet.
 **Architecture:** The existing laptop serial bridge serves a read-only `/api/state` snapshot from its latest authenticated gateway telemetry. Local HTML selects local mode, 200ms bounded polling and fast stale rendering; the hosted cloud mode retains its existing API/cadence. Control sessions, firmware, watchdogs and motor flags are unchanged.

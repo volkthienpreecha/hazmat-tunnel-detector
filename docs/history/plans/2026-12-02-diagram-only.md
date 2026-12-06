@@ -1,7 +1,7 @@
 # Match the diagram-only hardware
 
-Spec: docs/superpowers/specs/2026-12-02-diagram-only-spec.md
-Execution: inline tightly coupled task with one fresh final review; existing codex checkout and standing commit/push authorization.
+Spec: docs/history/specs/2026-12-02-diagram-only-spec.md
+Implementation: coordinate the related components and run a focused final review.
 
 ## Global constraints
 No physical upload/activation, no impossible S3 GPIOs, no fabricated motion readings, preserve guarded mode and existing mission fault semantics. Explicit diagram mode and confirmations; no unverified electrical sign-off.

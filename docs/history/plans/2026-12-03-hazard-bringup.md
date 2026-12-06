@@ -1,8 +1,8 @@
 # Hazard sensor bringup and integration implementation plan
 
-> Execution: Superpowers executing-plans inline for the coupled config/Hardware/Gateway/runtime/dashboard changes, with one fresh final whole-change review. Research-only subagent supplies primary hardware references. Existing codex checkout reused; no user changes to overwrite.
+Implementation: coordinate the related components, preserve existing work, and run a focused final review.
 
-Spec: docs/superpowers/specs/2026-12-03-hazard-bringup.md
+Spec: docs/history/specs/2026-12-03-hazard-bringup.md
 
 ## Global constraints
 No Motion/actuator activation, no fake gas data while its5V rail is unpowered, no fan pin initialization while absent, backups before persistent deployment. Preserve UART protocol safeguards and current cloud/hosted UI. Physical sensor tests may run early in RAM after backup and user power clarification.

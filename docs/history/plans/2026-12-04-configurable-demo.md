@@ -1,11 +1,10 @@
 # Configurable Demo Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 
 **Goal:** Set timing in the local dashboard and run a bounded autonomous demo after physical acceptance.
 **Architecture:** Existing inspect command gains strictly validated per-run timing. Motion owns timers and advertises capability; Gateway validates fresh capabilities; browser edits seconds without acquiring physical permissions.
 **Tech Stack:** MicroPython, Python unittest/simulator, existing vanilla JS dashboard/Playwright.
-**Spec:** docs/superpowers/specs/2026-12-04-configurable-demo.md
+**Spec:** docs/history/specs/2026-12-04-configurable-demo.md
 
 ## Global Constraints
 - Existing hardware/bench/reverse flags remainfalse and installed devices stay in safe bench mode.

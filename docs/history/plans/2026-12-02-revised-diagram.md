@@ -1,8 +1,8 @@
 # Revised diagram implementation
 
-Spec: docs/superpowers/specs/2026-12-02-revised-diagram-spec.md
+Spec: docs/history/specs/2026-12-02-revised-diagram-spec.md
 
-Execution: inline for the coupled hardware/config/package interfaces, one fresh final review. Existing isolated codex branch; standing user authorization covers commit/push, no board flashing.
+Implementation: coordinate the related components and run a focused final review.
 
 ## Global constraints
 Retain fail-closed safety and independent bringup. Both Feather variants remain explicit. No credentials or hardware confirmation in public files. No physical actuation.

@@ -1,6 +1,5 @@
 # Physical Hardware Bring-up Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Adapt existing rover firmware to the selected L298N, MG90S, fan and
 Feather hardware, with independent operator-controlled bench tests.
@@ -13,7 +12,7 @@ use one independent whole-change review. No physical activation in this task.
 
 **Tech Stack:** MicroPython 1.28/1.29 ESP32, CPython unittest hardware fakes.
 
-**Spec:** docs/superpowers/specs/2026-12-02-final-hardware-spec.md
+**Spec:** docs/history/specs/2026-12-02-final-hardware-spec.md
 
 ## Global Constraints
 

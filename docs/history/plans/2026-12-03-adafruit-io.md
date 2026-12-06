@@ -1,11 +1,10 @@
 # Adafruit IO Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task.
 
 **Goal:** Hazard-only cloud telemetry with offline-safe local control.
 **Architecture:** Optional telemetry component consumes Gateway.state snapshots; isolated network work publishes four feeds at 10-second cadence. Existing AP and UART stay active.
 **Tech Stack:** MicroPython ESP32-S3, Python unittest, MQTT/TLS or HTTPS.
-**Spec:** docs/superpowers/specs/2026-12-03-adafruit-io.md
+**Spec:** docs/history/specs/2026-12-03-adafruit-io.md
 
 ## Global Constraints
 - Only Hazard ESP32 communicates with Adafruit IO.
