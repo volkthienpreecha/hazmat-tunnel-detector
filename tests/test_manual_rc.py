@@ -187,6 +187,24 @@ class ManualRadioTests(unittest.TestCase):
         self.assertNotIn('drive',sent,'stop must replace the pending drive before transmission')
         self.assertFalse(any(state['throttle'] or state['steering'] for state,fan in self.hardware.applied))
 
+    def test_continuous_drive_acknowledgements_cannot_starve_fresh_radio_permits(self):
+        r,g=self.start()
+        self.command(1200,'arm');g.step(1200);r.step(1200);g.step(1210)
+        self.assertTrue(r.motion.armed)
+        for now in range(1300,2300,100):
+            previous=g.remote['permit']
+            self.usb.responses.clear()
+            self.command(now,'heartbeat')
+            drive_seq=self.seq
+            self.command(now,'drive',dict(throttle=.5,steering=1))
+            # Each drive and its ACK collide with a due telemetry publication.
+            g.step(now);r.step(now);g.step(now+10)
+            self.assertNotEqual(g.remote['permit'],previous,'ACK must not occupy the only radio slot for this tick')
+            self.assertTrue(r.motion.armed)
+            self.assertEqual((r.motion.throttle,r.motion.steering),(.5,1))
+            self.assertTrue(any(row.get('request_seq')==drive_seq and row.get('stage')=='rover'
+                                and row.get('accepted') is True for row in self.usb.responses))
+
 
 class ManualWireTests(unittest.TestCase):
     def test_new_mode_roundtrips_and_legacy_shapes_remain_guarded(self):

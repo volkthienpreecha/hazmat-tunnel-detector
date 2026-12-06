@@ -190,7 +190,10 @@ class RoverNode:
         self.hardware.apply(self._snapshot(),self._fan())
         for seq,accepted in replies:
             if len(self.responses)<8:self.responses.append(dict(seq=seq,accepted=accepted,motion=self._snapshot()))
-        if self.responses and peer.send('ack',self.responses[0]) is not None:self.responses.pop(0)
+        if self.responses and peer.send('ack',self.responses[0]) is not None:
+            self.responses.pop(0)
+            # Release the single outbound slot before publishing a fresh permit.
+            peer.flush(now)
         if self.last_send is None or elapsed(now,self.last_send)>=50:
             permit=self.next_permit;self.next_permit+=1
             self.permits={key:at for key,at in self.permits.items() if elapsed(now,at)<500};self.permits[permit]=now
