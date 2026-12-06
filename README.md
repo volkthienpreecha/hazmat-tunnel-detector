@@ -44,11 +44,14 @@ python3 tools/operator_bridge.py IDENTIFIED_GATEWAY_PORT
 The bridge requires `pyserial`. Open [the local console](http://127.0.0.1:8765/).
 Sensor readings appear automatically without acquiring a control lease. Select
 **Connect USB gateway** to open the arrows/WASD controls. Click an arrow for a
-half-second action, or hold a direction key to run until release. The page waits
-for the rover's arm acknowledgment and fresh armed telemetry before moving.
-Every action finishes stopped with centred steering. Opening the
+half-second forward/reverse action, or hold W/S (↑/↓) to drive continuously until
+release. In the explicitly configured `manual_rc` profile, A/D (←/→) selects a
+steering angle that remains selected through W/S presses and releases; C or
+**Centre** straightens it. Release stops propulsion. The page waits for the
+rover's arm acknowledgment and fresh armed telemetry before moving. Opening the
 page never arms or moves. Emergency stop stays latched until **Resume controls**
-is explicitly selected. Bench, stale-data and hazard lockouts remain enforced.
+is explicitly selected. Bench and stale-link lockouts remain enforced; sensor
+and hazard interlocks additionally apply in the guarded control profiles.
 Sensor cards retain the last actual reading with an age timer and a stale label
 when fresh data is unavailable; retained readings never authorize movement.
 MQ-2 currently publishes raw ADC readings and is uncalibrated.

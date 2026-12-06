@@ -399,6 +399,7 @@ async function testRcSteeringPersistsAndCombinesWithHeldDrive(browser) {
 }
 
 export async function runSerialControlTests(browser) {
+  await testDriveRenewalsReplaceRedundantUsbHeartbeats(browser);
   await testGatewayRecoveryRequiresFreshGesture(browser);
   await testRcCentreActivelyRunsFromIdleAndJoinsPendingSteering(browser);
   await testRcOlderReplyCannotMoveControlFreshnessBackwards(browser);
@@ -418,6 +419,25 @@ export async function runSerialControlTests(browser) {
   await testFocusVisibilityAndChartSafety(browser);
   await testReadWriteFailuresAndLineLimits(browser);
   await testFanBenchRemainsIsolated(browser);
+}
+
+async function testDriveRenewalsReplaceRedundantUsbHeartbeats(browser) {
+  const {page}=await openConsole(browser);
+  const rc=(armed=false)=>snapshot({control_peer_age_ms:0},{},{motion_mode:'manual_rc',manual_throttle_limit:.5,armed,phase:armed?'manual':'idle'});
+  try {
+    await handshake(page,'native',rc());await page.keyboard.down('w');
+    const armRequest=await request(page,'arm');await ack(page,armRequest.seq);await receive(page,rc(true));
+    const from=(await frames(page)).length;
+    for(let n=0;n<12;n++){await receive(page,rc(true));await page.clock.runFor(100);}
+    const active=(await frames(page)).slice(from);
+    assert.ok(active.filter(item=>item.action==='drive').length>=12,'held movement must keep its100ms renewal');
+    assert.equal(active.filter(item=>item.action==='heartbeat').length,0,
+      'owned DRIVE frames already renew USB authority; duplicate heartbeats overload the gateway');
+    await page.keyboard.up('w');const stopped=(await frames(page)).length;
+    await receive(page,rc(true));await page.clock.runFor(200);
+    assert.ok((await frames(page)).slice(stopped).some(item=>item.action==='heartbeat'),
+      'idle controls must resume heartbeat renewal');
+  }finally{await page.close();}
 }
 
 async function testGatewayRecoveryRequiresFreshGesture(browser) {

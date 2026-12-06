@@ -430,7 +430,10 @@
         authenticated = true;
         if (heartbeat===undefined) {
           heartbeat = setInterval(()=>{
-            if (active() && authenticated && portState==='open') void send('heartbeat');
+            // Every owned DRIVE request renews the same USB lease. While the
+            //100ms drive timer is active, a second heartbeat only adds load.
+            if (active() && authenticated && portState==='open' &&
+                !(driveTimer!==undefined && controlIntent() && driveReady())) void send('heartbeat');
           },renewMs);
         }
         report('');

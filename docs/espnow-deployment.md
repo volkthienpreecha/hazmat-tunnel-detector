@@ -360,3 +360,15 @@ disarmed. The dashboard handshakes automatically over the existing USB connectio
 but driving requires a new button/key press. Existing operator, drive and watchdog
 timeouts remain unchanged. There are no periodic restarts of a healthy connection.
 This can recover a stalled radio/session; it cannot supply power to an unpowered rover.
+
+USB command replies and telemetry share a bounded output scheduler. It fills up to
+four writes of at most 64 bytes each per tick, preserving partial lines, and gives
+the latest telemetry a turn after at most three queued reply/announcement lines.
+This prevents command traffic from starving telemetry and causing apparent radio
+disconnects, lost held-key control, or cleared steering selection. It does not
+extend any freshness or stopping deadline.
+
+While a held drive/steering action renews DRIVE every100ms, the browser omits its
+duplicate USB heartbeat. Any valid owned DRIVE already renews that same200ms USB
+lease. Idle and pre-arm controls continue heartbeats; release still stops
+propulsion, and a failed/lost control stream still expires at existing deadlines.

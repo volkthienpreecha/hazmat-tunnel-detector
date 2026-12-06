@@ -38,6 +38,46 @@ class USBTests(unittest.TestCase):
         self.assertEqual(u.feed(self.request(seq=2,action='drive',payload={'throttle':True,'steering':0}),50),[])
 
 class OutputTests(unittest.TestCase):
+    def test_small_ack_frames_share_one_bounded_usb_tick(self):
+        from firmware.shared.usb import StdioUSB,encode_usb
+        class Writer:
+            def __init__(self):self.writes=[]
+            def write(self,data):self.writes.append(data);return len(data)
+        writer=Writer();endpoint=StdioUSB(object(),writer,object())
+        messages=[dict(v=1,type='ack',gateway_session='b'*16,session='a'*16,
+                       request_seq=n,accepted=True,stage='rover') for n in (1,2)]
+        messages.append(dict(type='state',sample=1))
+        for message in messages:endpoint.offer(message)
+        endpoint.flush()
+        self.assertEqual(''.join(writer.writes).encode(),b''.join(encode_usb(m) for m in messages),
+                         'short ACKs must not waste the remaining USB tick and starve telemetry')
+        self.assertLessEqual(len(writer.writes),4)
+        self.assertTrue(all(len(chunk.encode())<=64 for chunk in writer.writes))
+
+    def test_command_load_cannot_starve_latest_state_or_exceed_fifo_budget(self):
+        from firmware.shared.usb import StdioUSB,PREFIX
+        class Writer:
+            def __init__(self):self.data='';self.writes=[]
+            def write(self,data):self.data+=data;self.writes.append(data);return len(data)
+        writer=Writer();endpoint=StdioUSB(object(),writer,object());buffer='';received=[]
+        for now in range(0,4000,50):
+            if now%100==0:
+                for stage in ('queued','rover'):
+                    endpoint.offer(dict(v=1,type='ack',gateway_session='b'*16,session='a'*16,
+                                        request_seq=now,accepted=True,stage=stage))
+            if now%200==0:endpoint.offer(dict(type='state',sample=now,padding='x'*350))
+            writer.writes=[];endpoint.flush()
+            self.assertLessEqual(len(writer.writes),4)
+            self.assertTrue(all(len(chunk.encode())<=64 for chunk in writer.writes))
+            buffer+=writer.data;writer.data=''
+            while '\n' in buffer:
+                line,buffer=buffer.split('\n',1)
+                frame=json.loads(line[len(PREFIX):])
+                if isinstance(frame,dict) and frame.get('type')=='state':received.append((now,frame['sample']))
+        self.assertGreaterEqual(len(received),15,'ACK pressure must leave regular telemetry slots')
+        self.assertLessEqual(max(b[0]-a[0] for a,b in zip(received,received[1:])),400)
+        self.assertTrue(all(now-sample<500 for now,sample in received))
+
     def test_state_is_not_discarded_when_heartbeat_ack_has_same_cadence(self):
         from firmware.shared.usb import StdioUSB,PREFIX,expand_usb
         class Poll:

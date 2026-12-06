@@ -145,7 +145,7 @@ class StdioUSB:
             import select
             poller=select.poll();poller.register(stdin,select.POLLIN)
         self.stdin,self.stdout,self.poller=stdin,stdout,poller
-        self.pending=b'';self.offset=0;self.state=None;self.queue=[]
+        self.pending=b'';self.offset=0;self.state=None;self.queue=[];self.queued_lines=0
 
     def read(self):
         data=bytearray()
@@ -162,15 +162,19 @@ class StdioUSB:
         elif len(self.queue)<8:self.queue.append(line)
 
     def flush(self):
-        if not self.pending:
-            if self.queue:self.pending=self.queue.pop(0)
-            else:self.pending=self.state or b'';self.state=None
-            self.offset=0
         # Native ESP32 USB Serial/JTAG has a64B FIFO. Each write must flush
         # that FIFO; a larger native write can time out and silently lose bytes.
         # Keep a bounded256B tick while servicing the host between packets.
         for _ in range(4):
-            if not self.pending:break
+            if not self.pending:
+                # Reuse the remainder of this tick after a short ACK. Reserve
+                # a latest-state slot under sustained command/reply pressure.
+                if self.state is not None and (not self.queue or self.queued_lines>=3):
+                    self.pending=self.state;self.state=None;self.queued_lines=0
+                elif self.queue:
+                    self.pending=self.queue.pop(0);self.queued_lines=min(3,self.queued_lines+1)
+                else:break
+                self.offset=0
             chunk=self.pending[self.offset:self.offset+64]
             n=self.stdout.write(chunk.decode())
             if n is None:n=len(chunk)
