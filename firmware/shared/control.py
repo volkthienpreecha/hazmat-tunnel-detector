@@ -67,7 +67,7 @@ class Motion:
     def fault(self,now,allow_hazard=False):
         i=self.inputs
         if self.last_peer is None or elapsed(now,self.last_peer)>=1000:return 'peer timeout'
-        if i.get('ready') is not True:return 'sensors not ready'
+        if i.get('ready') is not True:return i.get('ready_reason','sensors not ready')
         if self.mode=='manual_rc':return None
         if self.mode=='hazard_range_guarded':
             if i.get('distance_valid') is not True or not number(i.get('distance_cm'),2,450) or not number(i.get('distance_age_ms'),0,500):return 'remote distance unavailable or stale'

@@ -64,6 +64,7 @@ These controls describe the configured `manual_rc` profile:
 | Click a steering arrow | Nudge steering by 5% of the centre-to-limit range |
 | Click forward or backward | Run a half-second action |
 | Fan on / Fan off | Switch the fan manually |
+| F | Toggle the fan on or off |
 | Space / Escape / Emergency stop | Stop and latch the controls |
 
 Steering takes about two seconds from centre to either configured limit. W/S
@@ -86,7 +87,8 @@ watchdog handling.
 The dashboard updates readings without reloading the page. If a sensor stops
 reporting, its last reading stays visible with its age and a stale label. The
 history plots show received samples and leave gaps where data is unavailable.
-Temperature uses a fixed 10–35°C axis. Gas uses an adaptive axis spanning at least
+Temperature uses a fixed 16–30°C axis. The temperature graph flags danger above
+the first 30 seconds' average plus 2°C for the current page session. Gas uses an adaptive axis spanning at least
 512 raw ADC counts, with its current range labelled below the plot. Thresholds
 outside that range are listed rather than forcing small changes into a flat line.
 MQ-2 values are raw 16-bit ADC readings, not ppm or identification of a gas.
@@ -105,13 +107,20 @@ still needs calibration for the sensor and its environment.
 
 If radio traffic stops, the boards attempt recovery after three seconds and
 increase the retry delay up to 30 seconds. Motion commands expire before that
-recovery begins. Reconnection clears old commands and
-requires a fresh control gesture; it does not resume a previous drive command.
+recovery begins. A brief radio interruption or temporary RC control timeout can
+resume a single held direction key once per hold. The browser needs a new key
+repeat within one second, an intact USB link, the same sessions and channel,
+and the usual arm handshake. A restart, channel change or USB interruption
+requires a new press.
 
 The local bridge also reopens the identified gateway after a USB interruption,
 even if its port name changes. The browser stays open and repeats its handshake;
 old steering and held-key commands are cleared before controls become available
 again.
+
+The bridge writes rotating link diagnostics to `artifacts/espnow-link.jsonl`.
+The log captures USB interruptions, gateway telemetry gaps, radio and channel
+changes, and the rover's last reported motion state and stop reason.
 Temporary local HTTP interruptions also reconnect automatically. A failed write
 is discarded, and recovery requires a new control gesture. Radio driver failures
 stay offline for a bounded retry instead of abandoning the running application.

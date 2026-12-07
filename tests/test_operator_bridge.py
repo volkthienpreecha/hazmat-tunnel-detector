@@ -8,6 +8,44 @@ class Port:
     def write(self,data):self.writes.append(data);return len(data)
 
 class BridgeTests(unittest.TestCase):
+    def test_input_logging_is_separate_from_serial_control(self):
+        events=[]
+        class Logger:
+            def info(self,message):events.append(json.loads(message))
+
+        bridge=Bridge(Port(),input_logger=Logger())
+        connection=bridge.open_connection()
+        inputs=[dict(event='key_down',key='w',client_ms=1000),dict(event='key_up',key='w',client_ms=1050)]
+        bridge.record_inputs(inputs,connection)
+        self.assertEqual([event['event'] for event in events],['key_down','key_up'])
+        self.assertEqual(bridge.serial.writes,[])
+        with self.assertRaises(ValueError):
+            bridge.record_inputs([dict(event='key_down',key='x',client_ms=1000)],connection)
+        with self.assertRaises(ValueError):
+            bridge.record_inputs(inputs,'wrong connection')
+        self.assertEqual(len(events),2)
+
+    def test_link_events_capture_radio_loss_and_rover_stop_context(self):
+        entries=[]
+        class Logger:
+            def info(self,message):entries.append(json.loads(message))
+
+        bridge=Bridge(Port(),link_logger=Logger())
+        online=dict(v=1,type='state',channel=6,radio_connected=True,usb_connected=True,
+                    peer_age_ms=80,control_peer_age_ms=40,
+                    rover=dict(motion=dict(armed=True,phase='manual')))
+        offline=dict(online,radio_connected=False,peer_age_ms=510,control_peer_age_ms=510,
+                     rover=dict(permit=19,probe=27,motion=dict(armed=False,reason='peer timeout')))
+        for at,state in [(100,online),(710,offline),(910,online)]:
+            bridge.ingest(b'@HZ1 '+json.dumps(state).encode()+b'\n',at)
+
+        by_kind={entry['kind']:entry for entry in entries}
+        self.assertEqual(by_kind['gateway_state_gap']['gap_ms'],610)
+        self.assertEqual(by_kind['radio_offline']['control_peer_age_ms'],510)
+        self.assertEqual(by_kind['rover_disarmed']['reason'],'peer timeout')
+        self.assertEqual((by_kind['rover_disarmed']['permit'],by_kind['rover_disarmed']['probe']),(19,27))
+        self.assertEqual(sum(entry['kind']=='radio_online' for entry in entries),2)
+
     def test_bridge_never_passes_repl_control_or_python_to_gateway(self):
         b=Bridge(Port())
         for line in (b'print(1)\n',b'\x03',b'@HZ1 []\n',b'@HZ1 {"action":"exec"}\n'):

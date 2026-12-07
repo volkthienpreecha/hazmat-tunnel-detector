@@ -175,6 +175,11 @@
   let held;
   let rcSteering = 0;
   const steeringKeys = new Map();
+  const pressedDirections = new Map();
+  const resumedDirections = new Set();
+  // Compact reason codes are defined by REASONS in firmware/shared/wireless.py.
+  const temporaryStopReasons = {5:'peer timeout',6:'gateway link lost',7:'USB lease expired',11:'sensors not ready',13:'command expired'};
+  let interruptedKey;
   const steeringRate = .5; // Normalized travel per second: centre to limit in2s.
   let steeringAt;
   let driveTimer;
@@ -259,6 +264,7 @@
   }
 
   function resetReady() {
+    interruptedKey = undefined;
     rcSteering = 0;
     steeringKeys.clear();
     steeringAt = undefined;
@@ -424,7 +430,12 @@
       stopRequested = false;
       resetAccepted = false;
     }
-    if (motion()?.armed===true && !arm && !pendingAction('disarm')) void stop();
+    if (motion()?.armed===true && !arm && !pendingAction('disarm')) {
+      const retry=interruptedKey;
+      void stop();
+      if (!motion().latched && !stopRequested) interruptedKey=retry;
+    }
+    if (motion()?.latched===true) interruptedKey=undefined;
     checkSafety();
   }
 
@@ -506,7 +517,8 @@
       sensors:{distance_cm:a[4],distance_age_ms:a[5],distance_valid:a[6]===1},
       fan_installed:a[7]===1,fan_requested:a[8]===1,fan_override:a[9]===1,fan:a[10]===null?null:a[10]===1,
       sensor_status,permit:a[13],probe:a[14],bench:a[15]===1,
-      motion:{armed:m[0]===1,latched:m[1]===1,throttle:m[2],steering:m[3],phase:phases[m[4]],reason:'',
+      motion:{armed:m[0]===1,latched:m[1]===1,throttle:m[2],steering:m[3],phase:phases[m[4]],
+        reason:temporaryStopReasons[m[5]]??'',
         retreat_enabled:m[6]===1,phase_remaining_ms:m[7],motion_mode:m.length===18 && m[17]===1?'manual_rc':'hazard_range_guarded',manual_throttle_limit:manualLimit,
         demo_timing:{forward_ms:m[8],dwell_ms:m[9],max_forward_ms:m[10],max_dwell_ms:m[11]},
         demo_run:{forward_ms:m[12],dwell_ms:m[13],return_enabled:m[14]===1},outputs_enabled:m[15]===1}}};
@@ -555,7 +567,16 @@
       motion()?.latched===true || (!demoActive() && !healthy()) ||
       ((!arm.accepted || !arm.observed) && arm.at!==undefined && clock()-arm.at>ackMs));
     if (lostAuthority) {
-      if (controlIntent() || telemetryArmed || arm.accepted) void stop();
+      if (controlIntent() || telemetryArmed || arm.accepted) {
+        const activeKeys = [...pressedDirections.keys()].filter(key=>held?.source===key || steeringKeys.has(key));
+        const temporaryStop = manualRc() && !telemetryArmed &&
+          Object.values(temporaryStopReasons).includes(motion()?.reason);
+        const retry = activeKeys.length && (!localControlRadioFresh() || activeKeys.every(key=>!resumedDirections.has(key))) &&
+          arm.accepted && arm.observed && active() && usbFresh() && (!localControlRadioFresh() || temporaryStop) &&
+          state.bench===false && motion()?.latched===false && !stopRequested;
+        void stop();
+        if (retry) interruptedKey={keys:activeKeys,until:clock()+1000};
+      }
       else resetReady();
     }
     if (controlIntent() && !driveReady() && !waitingForArm()) {
@@ -565,6 +586,9 @@
   }
 
   function pause() {
+    connection?.port.logInput?.('controls_paused',null);
+    pressedDirections.clear();
+    resumedDirections.clear();
     if (!connection || portState!=='open') return;
     if (authenticated || helloSeq!==undefined) void stop();
     resetHandshake();
@@ -687,12 +711,52 @@
     if (portState!=='open') return;
     if ((event.key===' ' || event.key==='Escape') && gateway) {
       event.preventDefault();
-      if (!event.repeat) void stop('stop');
+      if (!event.repeat) {
+        if (event.isTrusted) connection?.port.logInput?.('key_down',event.key.toLowerCase());
+        void stop('stop');
+      }
       return;
     }
     if (event.altKey || event.ctrlKey || event.metaKey || event.target.closest?.('input,select,textarea,[contenteditable],[data-trend-chart]')) return;
     const key = event.key.toLowerCase();
     const direction = Object.hasOwn(keys,key) && keys[key];
+    if (event.isTrusted && !event.repeat && (direction || key==='c' || key==='f')) {
+      connection?.port.logInput?.('key_down',key);
+    }
+    if (key==='f' && canFan() && !fanTest()) {
+      event.preventDefault();
+      if (!event.repeat) {
+        const requested=[...pending.values()].findLast(record=>record.action==='fan');
+        const on=requested?.payload.on ?? state.rover.fan_override ?? state.rover.fan;
+        void command('fan',{on:!on});
+      }
+      return;
+    }
+    if (direction && !event.repeat) {
+      interruptedKey=undefined;
+      pressedDirections.set(key,direction);
+    }
+    // Only a new key repeat can confirm the key is still held after radio recovery.
+    // The regular arm handshake still has to complete before sending movement.
+    const resume=event.isTrusted && event.repeat && interruptedKey?.keys.includes(key) &&
+      clock()<interruptedKey.until && radioFresh() && canArm();
+    if (resume) {
+      connection?.port.logInput?.('held_retry',key);
+      const activeKeys=interruptedKey.keys;
+      interruptedKey=undefined;
+      event.preventDefault();
+      for (const activeKey of activeKeys) {
+        const direction=pressedDirections.get(activeKey);
+        resumedDirections.add(activeKey);
+        if (manualRc() && (direction==='left' || direction==='right')) {
+          beginSteering(activeKey,direction==='left'?-1:1);
+        } else {
+          hold(buttons.find(button=>button.dataset.direction===direction),activeKey);
+        }
+      }
+      render();
+      return;
+    }
     if (manualRc() && (key==='c' || direction==='left' || direction==='right')) {
       event.preventDefault();
       if (!event.repeat) {
@@ -710,11 +774,20 @@
         else hold(event.target,key);
       }
     }
+    if (direction) render();
   });
   window.addEventListener('keyup',event=>{
     const key=event.key.toLowerCase();
+    if (interruptedKey) {
+      interruptedKey.keys=interruptedKey.keys.filter(heldKey=>heldKey!==key);
+      if (!interruptedKey.keys.length) interruptedKey=undefined;
+    }
+    const wasPressed=pressedDirections.delete(key);
+    if (wasPressed && event.isTrusted)connection?.port.logInput?.('key_up',key);
+    resumedDirections.delete(key);
     endSteering(key);
     if (held?.source===key) release();
+    if (wasPressed) render();
   });
   window.addEventListener('blur',()=>{ focused=false; pause(); });
   window.addEventListener('focus',()=>{ focused=true; render(); });
@@ -770,10 +843,12 @@
     $('stop-shortcut').hidden=latched;
     // Keep the pad clickable for focus and clear lockout feedback. hold() is
     // authoritative: unavailable/stale/latched state never queues movement.
+    const pressed = new Set(pressedDirections.values());
     for (const button of buttons) {
       button.disabled = !open;
       button.classList.toggle('active',button===held?.button || (manualRc() &&
         ((button.dataset.direction==='left' && rcSteering<0) || (button.dataset.direction==='right' && rcSteering>0))));
+      button.classList.toggle('key-held',pressed.has(button.dataset.direction));
     }
     $('centre').hidden = !manualRc();
     $('centre').disabled = !open;
@@ -783,8 +858,12 @@
       : 'Click ↑/↓ for ½ second or ←/→ for 2 seconds. Hold keys to run; release to stop.');
     if ($('throttle-limit')) setText($('throttle-limit'),rover && number(rover.motion.manual_throttle_limit,.01,.5)
       ? Math.round(rover.motion.manual_throttle_limit*100)+'% throttle cap' : 'Waiting for rover speed limit');
-    if ($('drive-reason')) setText($('drive-reason'),driveReason());
+    if ($('drive-reason')) {
+      const pausedKey=buttons.some(button=>button.classList.contains('key-held')&&!button.classList.contains('active'));
+      setText($('drive-reason'),driveReason()+(pausedKey?' · Direction key still held.':''));
+    }
     $('fan-on').disabled = $('fan-auto').disabled = !canFan();
+    $('fan-shortcut').hidden = !canFan() || fanTest();
     setText($('fan-on'),fanTest()?'Test fan on · 5 s':manualRc()?'Fan on':'Force fan on');
     setText($('fan-auto'),fanTest() || manualRc()?'Fan off':'Return fan to automatic');
     setText($('fan-status'),!rover ? 'Waiting for local fan telemetry.' : fanTest() ?

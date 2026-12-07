@@ -58,6 +58,30 @@ class RoverClockTests(unittest.TestCase):
         self.assertTrue(any(frame['kind']=='ack' and frame['data']['seq']==seq and frame['data']['accepted'] is False
                             for frame in frames))
 
+    def test_renewal_received_during_sensor_read_is_checked_before_disarming(self):
+        r,g=self.setup_nodes(motion_mode='manual_rc')
+        self.command(1000,'hello');self.run_ticks(1000,1200)
+        self.command(1200,'arm');self.run_ticks(1200,1300)
+        self.assertTrue(r.motion.armed)
+        previous=r.operator_at
+        permit=g.remote['permit']
+        expires=previous+250
+        self.assertIsNotNone(r._permit(permit,expires))
+        clock=Clock(expires-40)
+        read=self.hardware.read
+        def sample():
+            clock.now+=20
+            g.peer.flush(clock.now)
+            self.assertIsNotNone(g.peer.send('heartbeat',dict(operator_online=True,permit=permit,probe=900)))
+            g.peer.flush(clock.now)
+            clock.now+=20
+            return read()
+        self.hardware.read=sample;r.clock=clock.ticks_ms
+        r.step(clock.now)
+        self.assertEqual(clock.now,expires)
+        self.assertTrue(r.motion.armed)
+        self.assertEqual(r.operator_at,r.permits[permit])
+
     def test_read_delay_checks_the_450ms_drive_deadline_against_actual_time(self):
         r,g=self.setup_nodes(motion_mode='manual_rc')
         self.command(1000,'hello');self.run_ticks(1000,1200)

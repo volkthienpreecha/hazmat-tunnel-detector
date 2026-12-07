@@ -139,12 +139,26 @@ class RoverNode:
 
     def step(self,now):
         m=self.motion;peer=self.peer
+        # Read local safety inputs first. A renewal or stop can arrive during
+        # a blocking sensor read. Poll it before deciding authority, and check
+        # every permit against its original issue time at read completion.
+        if self.last_sample is None or elapsed(now,self.last_sample)>=100:
+            try:self.local=self.hardware.read()
+            except Exception:self.local={}
+            if self.clock is not None:now=self.clock()
+            self.last_sample=now;self.hazard.update(now,self.local.get('gas_raw'),self.local.get('temperature_c'))
         channel=getattr(peer.transport,'channel',None)
         if channel!=self.channel:
             m.halt('radio channel changed');self._stop_manual_fan();self.operator_at=None;self.drive_at=None;peer.invalidate();self.channel=channel
+            self.responses=[];self.permits={}
         commands=[]
-        for frame,changed in peer.poll(now):
-            if changed:m.halt('peer restarted');self._stop_manual_fan();self.operator_at=None;self.drive_at=None;self.responses=[]
+        frames=peer.poll(now)
+        if self.clock is not None:now=self.clock()
+        for frame,changed in frames:
+            if changed:
+                if any(command['kind']=='stop' for command in commands):m.command(now,'stop',{})
+                m.halt('peer restarted');self._stop_manual_fan();self.operator_at=None;self.drive_at=None
+                commands=[];self.responses=[];self.permits={}
             if frame['kind']=='heartbeat':
                 data=frame['data'];self.probe=data['probe'];at=self._permit(data.get('permit'),now)
                 if data.get('operator_online') is not True:self.operator_at=None
@@ -152,19 +166,11 @@ class RoverNode:
                 # An unusable online permit cannot revoke an earlier valid
                 # grant. Its original issue time still expires after250ms.
             elif frame['kind'] in ('arm','drive','inspect','stop','disarm','reset','fan'):commands.append(frame)
-        # Local safety samples are refreshed before any permission/reset decision.
-        if self.last_sample is None or elapsed(now,self.last_sample)>=100:
-            try:self.local=self.hardware.read()
-            except Exception:self.local={}
-            if self.clock is not None:
-                now=self.clock()
-                # Reads can block. Check leases and stamp new radio packets
-                # against completion time rather than the pre-read loop time.
-                peer.flush(now)
-            self.last_sample=now;self.hazard.update(now,self.local.get('gas_raw'),self.local.get('temperature_c'))
         operator=self.operator_at is not None and elapsed(now,self.operator_at)<250
         current=self.state(now)
         inputs=dict(current['sensors'],ready=operator and (self.manual_rc or bool(self.local)) and not self.bench,hazard=current['hazard'])
+        if self.manual_rc and not self.bench and not operator:
+            inputs['ready_reason']='USB lease expired' if self.operator_at is None else 'gateway link lost'
         if m.phase=='manual' and self.drive_at is not None and elapsed(now,self.drive_at)>=450:m.halt('command expired');self._stop_manual_fan()
         m.update(now,inputs)
         if not operator:m.halt('USB lease expired');self._stop_manual_fan()
@@ -201,8 +207,11 @@ class RoverNode:
             # Release the single outbound slot before publishing a fresh permit.
             peer.flush(now)
         if self.last_send is None or elapsed(now,self.last_send)>=50:
-            permit=self.next_permit;self.next_permit+=1
-            self.permits={key:at for key,at in self.permits.items() if elapsed(now,at)<500};self.permits[permit]=now
-            peer.send('telemetry',self.state(now,permit));self.last_send=now
+            permit=self.next_permit
+            if peer.send('telemetry',self.state(now,permit)) is not None:
+                self.permits={key:at for key,at in self.permits.items() if elapsed(now,at)<500}
+                self.permits[permit]=now
+                self.next_permit+=1
+                self.last_send=now
         # Publish fresh permits/ACKs before the next potentially slow sensor tick.
         peer.flush(now)

@@ -5,7 +5,10 @@ from collections import deque
 from datetime import datetime,timezone
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import json
+import logging
+from logging.handlers import QueueHandler,QueueListener,RotatingFileHandler
 from pathlib import Path
+from queue import SimpleQueue
 import secrets
 import threading
 import sys
@@ -20,6 +23,21 @@ ROOT=Path(__file__).resolve().parents[1]
 MAX_CONNECTIONS=32
 CONNECTION_IDLE_S=2
 WRITE_WAIT_S=.08
+CONTROL_KEYS=frozenset(('w','a','s','d','arrowup','arrowleft','arrowdown','arrowright','c','f','escape',' '))
+INPUT_EVENTS=frozenset(('key_down','key_up','held_retry','controls_paused'))
+
+
+def log_entry(kind,**details):
+    return json.dumps(dict(at=datetime.now(timezone.utc).isoformat(timespec='milliseconds'),kind=kind,**details))
+
+
+def rotating_log(name,path):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    output=RotatingFileHandler(path,maxBytes=2_000_000,backupCount=3,encoding='utf-8')
+    queue=SimpleQueue()
+    logger=logging.getLogger(name);logger.setLevel(logging.INFO);logger.propagate=False
+    logger.addHandler(QueueHandler(queue))
+    return logger,QueueListener(queue,output),output
 
 
 def open_usb_port(serial_module,path):
@@ -36,8 +54,20 @@ def identified_opener(identity,vid,pid,ports,open_port):
     return reopen
 
 
+def link_snapshot(state):
+    rover=state.get('rover')
+    motion=rover.get('motion') if isinstance(rover,dict) else None
+    motion=motion if isinstance(motion,dict) else {}
+    return dict(
+        **{key:state.get(key) for key in ('channel','usb_connected','radio_connected',
+                                         'peer_age_ms','control_peer_age_ms','bench')},
+        **{key:motion.get(key) for key in ('armed','latched','phase','reason','motion_mode')},
+        **{key:rover.get(key) for key in ('permit','probe') if isinstance(rover,dict)},
+    )
+
+
 class Bridge:
-    def __init__(self,serial,reconnect=None):
+    def __init__(self,serial,reconnect=None,link_logger=None,input_logger=None):
         self.serial=serial;self.lock=threading.Lock();self.write_lock=threading.Lock()
         self.changed=threading.Condition(self.lock)
         self.clock=time.monotonic;self.connections={};self.last_connection=None
@@ -46,6 +76,10 @@ class Bridge:
         self.connected=True;self.generation=0;self.reconnect=reconnect
         self.retry_at=None;self.retry_delay=.5
         self.events=deque(maxlen=32)
+        self.link_logger=link_logger
+        self.input_logger=input_logger
+        self.last_motion_output=None
+        self.last_drive_at=None
         self.counts=dict(serial_errors=0,serial_reopens=0,write_timeouts=0,read_overruns=0,radio_offline=0,radio_session_changes=0)
 
     def _event(self,kind,**details):
@@ -53,13 +87,30 @@ class Bridge:
         # out of this bounded diagnostic history.
         event=dict(at=datetime.now(timezone.utc).isoformat(timespec='milliseconds'),kind=kind,**details)
         self.events.append(event)
-        print('Link event: '+json.dumps(event),flush=True)
+        if self.link_logger is not None:self.link_logger.info(json.dumps(event))
 
     def status(self):
         with self.lock:
             age=None if self.latest_at is None else max(0,int(self.clock()*1000)-self.latest_at)
             return dict(connected=self.connected,generation=self.generation,state_age_ms=age,
                         counts=dict(self.counts),events=list(self.events))
+
+    def _input(self,kind,**details):
+        if self.input_logger is not None:self.input_logger.info(log_entry(kind,**details))
+
+    def record_inputs(self,records,connection):
+        if not isinstance(records,list) or not 0<len(records)<=16:raise ValueError('invalid input batch')
+        for record in records:
+            if (not isinstance(record,dict) or set(record)!={'event','key','client_ms'}
+                    or record['event'] not in INPUT_EVENTS
+                    or not (record['key'] is None if record['event']=='controls_paused' else record['key'] in CONTROL_KEYS)
+                    or type(record['client_ms']) is not int or not 0<=record['client_ms']<2**53):
+                raise ValueError('invalid control input')
+        with self.lock:
+            self._prune_connections()
+            if connection not in self.connections:raise ValueError('local connection expired')
+            for record in records:
+                self._input('browser_input',**record)
 
     def ingest(self,data,now,generation=None):
         with self.changed:
@@ -70,15 +121,37 @@ class Bridge:
                     if not self.discard and self.buffer.startswith(PREFIX):
                         try:value=expand_usb(json.loads(self.buffer[len(PREFIX):]))
                         except (ValueError,TypeError,KeyError,IndexError,UnicodeError):value=None
+                        if self.input_logger is not None and isinstance(value,dict) and value.get('type')=='ack':
+                            self._input('usb_ack',**{key:value.get(key) for key in
+                                        ('request_seq','stage','accepted','reason','gateway_session')},
+                                        operator_session=value.get('session'))
                         if isinstance(value,dict) and value.get('v')==1 and value.get('type')=='state':
                             previous=self.latest
                             if previous is not None:
+                                gap_ms=now-self.latest_at
+                                if gap_ms>500:self._event('gateway_state_gap',gap_ms=gap_ms,**link_snapshot(value))
                                 if previous.get('radio_connected') is True and value.get('radio_connected') is False:
-                                    self.counts['radio_offline']+=1;self._event('radio_offline')
+                                    self.counts['radio_offline']+=1;self._event('radio_offline',**link_snapshot(value))
+                                if previous.get('usb_connected') is True and value.get('usb_connected') is False:
+                                    self._event('operator_lease_lost',**link_snapshot(value))
                                 if any(previous.get(k)!=value.get(k) for k in ('gateway_session','rover_session')):
                                     self.counts['radio_session_changes']+=1
                                     self._event('radio_session_changed',gateway_changed=previous.get('gateway_session')!=value.get('gateway_session'),
-                                                rover_changed=previous.get('rover_session')!=value.get('rover_session'))
+                                                rover_changed=previous.get('rover_session')!=value.get('rover_session'),**link_snapshot(value))
+                                if previous.get('channel')!=value.get('channel'):
+                                    self._event('radio_channel_changed',previous_channel=previous.get('channel'),**link_snapshot(value))
+                                if link_snapshot(previous)['armed'] is True and link_snapshot(value)['armed'] is False:
+                                    self._event('rover_disarmed',**link_snapshot(value))
+                            if value.get('radio_connected') is True and (previous is None or previous.get('radio_connected') is not True):
+                                self._event('radio_online',**link_snapshot(value))
+                            if self.input_logger is not None and value.get('radio_connected') is True:
+                                rover=value.get('rover')
+                                motion=rover.get('motion') if isinstance(rover,dict) else None
+                                if isinstance(motion,dict):
+                                    output={key:motion.get(key) for key in ('armed','outputs_enabled','throttle','steering','reason')}
+                                    if output!=self.last_motion_output or (previous or {}).get('radio_connected') is not True:
+                                        self._input('rover_reported_output',**output)
+                                        self.last_motion_output=output
                             self.latest=value;self.latest_at=now
                     self.buffer=bytearray();self.discard=False
                 elif not self.discard:
@@ -151,6 +224,17 @@ class Bridge:
             with self.lock:
                 if not self.connected or generation!=self.generation:raise OSError('USB connection changed during write')
                 self.last_request=value;self.last_connection=connection
+                action=value['action']
+                if action not in ('hello','heartbeat'):
+                    self._input('usb_command',action=action,seq=value['seq'],gateway_session=value['gateway_session'],
+                                operator_session=value['session'],**(value['payload'] if action in ('drive','fan') else {}))
+                if action=='drive':self.last_drive_at=self.clock()
+                if action in ('disarm','stop') and self.last_drive_at is not None:
+                    since_drive_ms=int((self.clock()-self.last_drive_at)*1000)
+                    if since_drive_ms<=2000:
+                        self._event('operator_stop_after_drive',action=action,since_drive_ms=since_drive_ms,
+                                    **link_snapshot(self.latest or {}))
+                    self.last_drive_at=None
         finally:self.write_lock.release()
 
     def disconnect(self,connection=None):
@@ -181,6 +265,8 @@ class Bridge:
             self._event('serial_error',operation=operation,error_type=type(error).__name__ if error is not None else 'unknown',errno=getattr(error,'errno',None))
             self.rows.clear();self.buffer=bytearray();self.discard=False
             self.latest=None;self.latest_at=None;self.last_request=None;self.last_connection=None
+            self.last_drive_at=None
+            self.last_motion_output=None
             self.retry_delay=.5;self.retry_at=self.clock()+self.retry_delay
             if self.reconnect is None:self.running=False
             self.changed.notify_all()
@@ -352,6 +438,7 @@ def handler(bridge,token,port):
                 value=json.loads(self.rfile.read(size))
                 connection=self.headers.get('X-Bridge-Connection')
                 if self.path=='/bridge/write':bridge.write(base64.b64decode(value['data'],validate=True),connection,expires_at)
+                elif self.path=='/bridge/input':bridge.record_inputs(value,connection)
                 elif self.path=='/bridge/disconnect':bridge.disconnect(connection)
                 else:return self.reply(404,dict(error='not found'))
             except OSError:return self.reply(503,dict(error='local serial connection temporarily unavailable'))
@@ -364,6 +451,8 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('serial_port');parser.add_argument('--port',type=int,default=8765)
     parser.add_argument('--cloud-config',type=Path,help='Optional private cloud JSON; disable gateway cloud publisher before using')
+    parser.add_argument('--link-log',type=Path,default=ROOT/'artifacts'/'espnow-link.jsonl',
+                        help='Path for rotating gateway and rover link diagnostics')
     args=parser.parse_args()
     if not 1024<=args.port<=65535:parser.error('choose localhost port1024..65535')
     try:import serial
@@ -375,8 +464,14 @@ def main():
     if len(identities)==1:
         info=identities[0]
         reconnect=identified_opener(info.serial_number,info.vid,info.pid,list_ports.comports,lambda path:open_usb_port(serial,path))
-    bridge=Bridge(port,reconnect);token=secrets.token_urlsafe(24)
+    logger,listener,log_file=rotating_log('espnow.link',args.link_log)
+    input_logger,input_listener,input_file=rotating_log('espnow.input',args.link_log.with_name('espnow-input.jsonl'))
+    bridge=Bridge(port,reconnect,logger,input_logger);token=secrets.token_urlsafe(24)
     server=ThreadingHTTPServer(('127.0.0.1',args.port),handler(bridge,token,args.port))
+    listener.start()
+    input_listener.start()
+    bridge._event('bridge_started',port=args.serial_port)
+    bridge._input('bridge_started',port=args.serial_port)
     threading.Thread(target=bridge.pump,daemon=True).start()
     if args.cloud_config:
         value=json.loads(args.cloud_config.read_text());c=options(dict(role='gateway',cloud=value.get('cloud',value)))
@@ -388,5 +483,9 @@ def main():
     finally:
         bridge.disconnect();bridge.running=False;server.server_close()
         with bridge.write_lock:bridge.serial.close()
+        listener.stop()
+        input_listener.stop()
+        log_file.close()
+        input_file.close()
 
 if __name__=='__main__':main()

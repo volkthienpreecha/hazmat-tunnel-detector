@@ -13,18 +13,11 @@
 <div class="shell">
   <aside class="sidebar"><div class="section-label">Inspection unit</div><h1>Rover 01</h1>
     <span class="mode">Adafruit IO monitoring</span>
-    <nav aria-label="Console sections"><a class="selected" href="#environment">Environment</a><a href="#operator">USB controls</a><a href="#trends">Sensor history</a></nav>
+    <nav aria-label="Console sections"><a class="selected" href="#operator">USB controls</a><a href="#trends">Sensor history</a><a href="#environment">Environment</a></nav>
   </aside>
   <main>
     <div class="page-title"><div><p class="eyebrow">Mobile environment inspection</p><h2>Inspection overview</h2></div></div>
     <p id="notice" class="notice" role="status">Connecting to Adafruit IO…</p>
-    <section id="environment" class="readings" aria-label="Latest environmental measurements">
-      <div id="gas-level"><span>Gas sensor</span><strong>—</strong><small>Raw ADC</small><small class="sample"></small></div>
-      <div id="temperature"><span>Ambient temperature</span><strong>—</strong><small>Degrees Celsius</small><small class="sample"></small></div>
-      <div id="obstacle-distance"><span>Front distance</span><strong>—</strong><small>Centimetres · calibration pending</small><small class="sample"></small></div>
-      <div id="hazard-status"><span>Hazard status</span><strong>—</strong><small class="sample"></small></div>
-      <div id="fan-status"><span>Ventilation fan</span><strong>—</strong><small class="sample"></small></div>
-    </section>
     <section id="operator" aria-labelledby="usb-title">
       <div class="usb-heading">
         <div><h3 id="usb-title">Local USB controls</h3><p id="usb-status" role="status">Checking Web Serial availability…</p></div>
@@ -48,7 +41,7 @@
           </section>
         </div>
         <div class="usb-fan">
-          <div><h4>Ventilation</h4><p class="usb-note" id="usb-fan-status">Waiting for local fan telemetry.</p></div>
+          <div><h4>Ventilation <kbd id="usb-fan-shortcut" hidden>F</kbd></h4><p class="usb-note" id="usb-fan-status">Waiting for local fan telemetry.</p></div>
           <div class="usb-buttons">
             <button type="button" id="usb-fan-on" disabled>Force fan on</button>
             <button type="button" id="usb-fan-auto" disabled>Return fan to automatic</button>
@@ -62,20 +55,27 @@
       <div class="trend-grid">
         <article id="gas-trend" class="sensor-trend" data-trend-chart data-feed="gas-level" data-unit="raw ADC" data-warning="30000" data-danger="45000" data-min-span="512">
           <div class="trend-heading"><h4 id="gas-trend-title">Gas · MQ2</h4><span class="trend-state">Waiting for samples</span></div>
-          <p class="trend-quality">Raw ADC · MQ2 uncalibrated</p>
+          <p class="trend-quality">250 ms averages · MQ2 uncalibrated</p>
           <div class="trend-plot"><svg tabindex="0" role="img" aria-labelledby="gas-trend-title" aria-describedby="gas-trend-scale trend-help gas-trend-readout"></svg><p class="trend-empty">Waiting for numeric samples</p></div>
           <p class="trend-scale" id="gas-trend-scale">Auto scale · raw ADC</p>
           <p class="trend-readout" id="gas-trend-readout">No sample selected</p>
         </article>
-        <article id="temperature-trend" class="sensor-trend" data-trend-chart data-feed="temperature" data-unit="°C" data-warning="35" data-danger="40" data-min-span="25" data-min="10" data-max="35">
+        <article id="temperature-trend" class="sensor-trend" data-trend-chart data-feed="temperature" data-unit="°C" data-warning="35" data-min-span="14" data-min="16" data-max="30">
           <div class="trend-heading"><h4 id="temperature-trend-title">Ambient temperature</h4><span class="trend-state">Waiting for samples</span></div>
-          <p class="trend-quality">Degrees Celsius</p>
+          <p class="trend-quality">Danger above the first 30 s average + 2 °C</p>
           <div class="trend-plot"><svg tabindex="0" role="img" aria-labelledby="temperature-trend-title" aria-describedby="temperature-trend-scale trend-help temperature-trend-readout"></svg><p class="trend-empty">Waiting for numeric samples</p></div>
-          <p class="trend-scale" id="temperature-trend-scale">Fixed scale · 10–35 °C</p>
+          <p class="trend-scale" id="temperature-trend-scale">Fixed scale · 16–30 °C</p>
           <p class="trend-readout" id="temperature-trend-readout">No sample selected</p>
         </article>
       </div>
-      <p id="trend-help" class="trend-help">Hover or focus a plot to inspect samples. Arrow keys step through history; Home / End select the first / latest sample. Temperature uses 10–35°C. Gas adapts to received values with at least 512 ADC counts visible; check its labelled range. Threshold guides appear within that range.</p>
+      <p id="trend-help" class="trend-help">Hover or focus a plot to inspect samples. Arrow keys step through history. Home and End select the first and latest samples. Gas adapts to received values with at least 512 ADC counts visible. Threshold guides appear within the displayed range.</p>
+    </section>
+    <section id="environment" class="readings" aria-label="Latest environmental measurements">
+      <div id="gas-level"><span>Gas sensor</span><strong>—</strong><small>Raw ADC</small><small class="sample"></small></div>
+      <div id="temperature"><span>Ambient temperature</span><strong>—</strong><small>Degrees Celsius</small><small class="sample"></small></div>
+      <div id="obstacle-distance"><span>Front distance</span><strong>—</strong><small>Centimetres · calibration pending</small><small class="sample"></small></div>
+      <div id="hazard-status"><span>Hazard status</span><strong>—</strong><small class="sample"></small></div>
+      <div id="fan-status"><span>Ventilation fan</span><strong>—</strong><small class="sample"></small></div>
     </section>
     <footer><span>Hazmat Tunnel Detector / MECH100</span></footer>
   </main>

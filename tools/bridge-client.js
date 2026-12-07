@@ -32,8 +32,16 @@
       if(closed)throw Error('Local serial bridge closed');
       await fetchRequest(path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)},300);
     };
+    const inputEvents=[];
+    let inputTimer;
+    const flushInputs=()=>{
+      clearTimeout(inputTimer);
+      inputTimer=undefined;
+      if(inputEvents.length)void request('/bridge/input',inputEvents.splice(0,16)).catch(()=>{});
+    };
     const close=()=>{
       if(closing)return closing;
+      clearTimeout(inputTimer);
       closed=true;
       clearTimeout(retryTimer);retryResolve?.();
       for(const abort of inflight)abort.abort();
@@ -53,7 +61,12 @@
       else delete headers['X-Bridge-Connection'];
       cursor=next.cursor;generation=next.generation;
     };
-    const port={async open(){
+    const port={logInput(event,key){
+      if(closed)return;
+      inputEvents.push({event,key,client_ms:Date.now()});
+      if(inputEvents.length===16)flushInputs();
+      else inputTimer??=setTimeout(flushInputs,200);
+    },async open(){
       if(closed)throw Error('Local serial bridge closed');
       port.readable=new ReadableStream({start(c){controller=c;void(async()=>{
         let retry=250,refreshNeeded=false;

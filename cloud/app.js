@@ -2,6 +2,8 @@ const cards = Array.from(document.querySelectorAll('#environment > div'));
 const local = document.documentElement.dataset.mode === 'local';
 const pollMs = local ? 200 : 10000;
 const readings = cards.map(card=>({card,value:card.querySelector('strong'),sample:card.querySelector('.sample')}));
+const hazardSensors = readings.filter(({card})=>card.id==='gas-level'||card.id==='temperature');
+const sensorStaleMs = 3000;
 const link = document.querySelector('#link-label');
 const dot = document.querySelector('#link-dot');
 const notice = document.querySelector('#notice');
@@ -41,13 +43,23 @@ function render() {
         when <= Date.parse(snapshot.checkedAt) && (!view.last || when >= view.last.when))
       view.last={value:feed.value,when,quality:feed.quality,gasQuality:snapshot.feeds['gas-level']?.quality};
     const last=view.last;
-    const display = last ? values[last.value] ?? (local && typeof last.value==='number' ? decimals.format(last.value) : last.value) : '—';
+    if(card.id==='hazard-status'){
+      if(last?.value==='fault')view.faultSince??=readingNow;
+      else view.faultSince=undefined;
+    }
+    const checkingSensors=card.id==='hazard-status'&&last?.value==='fault'&&
+      hazardSensors.every(sensor=>readingNow-(sensor.last?.when??view.faultSince)<sensorStaleMs);
+    const display = checkingSensors ? 'Checking sensors' : last
+      ? values[last.value] ?? (local && typeof last.value==='number' ? decimals.format(last.value) : last.value)
+      : '—';
     setText(value,display);
-    const freshness=current?'fresh':last?'stale':status||'empty';
+    const ageMs=last?Math.max(0,readingNow-last.when):0;
+    const stale=!!last&&ageMs>sensorStaleMs;
+    const freshness=stale?'stale':current?'fresh':last?'recent':'empty';
     if(card.dataset.freshness!==freshness)card.dataset.freshness=freshness;
-    const severity = current && card.id === 'hazard-status' ? feed.value : '';
+    const severity = current && card.id === 'hazard-status' && !checkingSensors ? feed.value : '';
     if(card.dataset.severity!==severity)card.dataset.severity=severity;
-    const label = last ? `${current?'Live':'Last reading'} · ${Math.max(0,Math.floor((readingNow-last.when)/1000))}s ago${current?'':' · stale'}`
+    const label = last ? `${current?'Live':'Last reading'} · ${Math.floor(ageMs/1000)}s ago${stale?' · stale':''}`
       : unavailable ? 'Connection unavailable' : labels[status] || 'Waiting for samples';
     const quality = card.id==='hazard-status' && last?.gasQuality==='uncalibrated' ? ' · Gas uncalibrated'
       : last?.quality === 'uncalibrated' ? ' · uncalibrated' : '';
@@ -78,6 +90,9 @@ function render() {
 // A lost/expired feed breaks the next segment while retaining its old samples.
 const trendWindow = 5 * 60 * 1000;
 const trendLimit = 1500;
+const gasWindowMs = 250;
+const temperatureBaselineMs = 30_000;
+const temperatureDangerRise = 2;
 const setAttr = (node,name,value) => {value=String(value);if(node.getAttribute(name)!==value)node.setAttribute(name,value);};
 const svgNode = (name,attributes={}) => {
   const node=document.createElementNS('http://www.w3.org/2000/svg',name);
@@ -88,16 +103,17 @@ const svgNode = (name,attributes={}) => {
 function makeTrend(root) {
   const svg=root.querySelector('svg');
   const chart={root,svg,points:[],lastTime:-Infinity,broken:true,dirty:true,second:null,now:0,selected:null};
+  if(root.dataset.feed==='gas-level')chart.gasWindow=null;
+  if(root.dataset.feed==='temperature')chart.temperatureBaseline={end:null,sum:0,count:0};
   chart.grid=svgNode('g');svg.append(chart.grid);
   chart.ticks=Array.from({length:3},()=>{
     const line=svgNode('line',{class:'trend-gridline'}),label=svgNode('text',{class:'trend-axis','text-anchor':'end'});
     chart.grid.append(line,label);return {line,label};
   });
   chart.thresholds=['warning','danger'].map(level=>{
-    const value=Number(root.dataset[level]);
-    const line=svgNode('line',{class:'trend-'+level,'data-threshold':value});
+    const value=root.dataset[level]===undefined?null:Number(root.dataset[level]);
+    const line=svgNode('line',{class:'trend-'+level,'visibility':'hidden'});
     const label=svgNode('text',{class:'trend-threshold-label','text-anchor':'end'});
-    setText(label,`${level==='warning'?'Warning':'Danger'} ${decimals.format(value)}`);
     svg.append(line,label);return {line,label,value,level};
   });
   chart.times=Array.from({length:3},()=>{const node=svgNode('text',{class:'trend-axis'});svg.append(node);return node;});
@@ -164,10 +180,14 @@ function drawTrend(chart) {
   });
   const outside=[];
   chart.thresholds.forEach(({line,label,value,level})=>{
+    if(value===null)return;
+    const name=level==='warning'?'Warning':'Danger';
+    setAttr(line,'data-threshold',value);
+    setText(label,`${name} ${decimals.format(value)}`);
     const visible=value>=min&&value<=max;
     setAttr(line,'visibility',visible?'visible':'hidden');
     setAttr(label,'visibility',visible?'visible':'hidden');
-    if(!visible)outside.push(`${level==='warning'?'Warning':'Danger'} ${decimals.format(value)} (${value>max?'above':'below'} range)`);
+    if(!visible)outside.push(`${name} ${decimals.format(value)} (${value>max?'above':'below'} range)`);
     const row=y(value);
     for(const [key,val] of Object.entries({x1:left,x2:right,y1:row,y2:row}))setAttr(line,key,val);
     setAttr(label,'x',right-2);setAttr(label,'y',row-5);
@@ -207,6 +227,19 @@ function drawTrend(chart) {
 }
 
 const trends=Array.from(document.querySelectorAll('[data-trend-chart]'),makeTrend);
+function appendTrendPoint(chart,point) {
+  chart.points.push(point);
+  if(chart.points.length>trendLimit)chart.points.splice(0,chart.points.length-trendLimit);
+  chart.dirty=true;
+}
+
+function finishGasWindow(chart) {
+  const {end,sum,count,start}=chart.gasWindow;
+  appendTrendPoint(chart,{time:end,value:sum/count,start});
+  chart.gasWindow=null;
+  chart.lastGasEnd=end;
+}
+
 function renderTrends(estimatedNow,live) {
   for(const chart of trends){
     const feed=snapshot?.feeds[chart.root.dataset.feed];
@@ -214,20 +247,44 @@ function renderTrends(estimatedNow,live) {
     const expiry=local?Math.min(Date.parse(snapshot?.expiresAt),Date.parse(feed?.expiresAt)):when+(snapshot?.freshnessMs||0);
     const fresh=!unavailable&&feed?.status==='fresh'&&Number.isFinite(when)&&typeof feed.value==='number'&&Number.isFinite(feed.value)
       &&(local?live&&estimatedNow<expiry:estimatedNow<=expiry);
-    const state=fresh?'fresh':!snapshot||!feed||feed.status==='empty'?'waiting':'stale';
-    const status=chart.root.querySelector('.trend-state');
-    setText(status,state==='fresh'?'Live samples':state==='waiting'?'Waiting for samples':'Stale · history only');
-    setAttr(status,'data-state',state);
     if(!fresh)chart.broken=true;
     // A temperature sample can remain fresh across several renewed radio leases.
     // Retain that observed continuity without turning duplicate polls into samples.
-    if(fresh&&when===chart.lastTime&&chart.points.length)chart.points.at(-1).expiry=expiry;
+    if(fresh&&when===chart.lastTime)chart.lastExpiry=expiry;
     if(fresh&&when>chart.lastTime){
-      const previous=chart.points.at(-1);
-      chart.points.push({time:when,value:feed.value,expiry,start:chart.broken||!previous||when>=previous.expiry});
-      if(chart.points.length>trendLimit)chart.points.splice(0,chart.points.length-trendLimit);
-      chart.lastTime=when;chart.broken=false;chart.dirty=true;
+      const start=chart.broken||when>=chart.lastExpiry;
+      if(chart.gasWindow!==undefined){
+        const end=Math.floor(when/gasWindowMs)*gasWindowMs+gasWindowMs;
+        if(chart.gasWindow&&chart.gasWindow.end<end)finishGasWindow(chart);
+        if(chart.lastGasEnd===undefined||end>chart.lastGasEnd){
+          chart.gasWindow??={end,sum:0,count:0,start:start||end-chart.lastGasEnd!==gasWindowMs};
+          chart.gasWindow.sum+=feed.value;
+          chart.gasWindow.count++;
+        }
+      }else{
+        appendTrendPoint(chart,{time:when,value:feed.value,start});
+        const baseline=chart.temperatureBaseline;
+        if(baseline){
+          baseline.end??=when+temperatureBaselineMs;
+          if(when<baseline.end){
+            baseline.sum+=feed.value;
+            baseline.count++;
+          }else if(chart.thresholds[1].value===null){
+            chart.thresholds[1].value=baseline.sum/baseline.count+temperatureDangerRise;
+          }
+        }
+      }
+      chart.lastTime=when;chart.lastExpiry=expiry;chart.broken=false;
     }
+    // Allow the next local poll to deliver readings taken just before the window closed.
+    if(chart.gasWindow&&estimatedNow>=chart.gasWindow.end+(local?pollMs:0))finishGasWindow(chart);
+    const temperature=chart.temperatureBaseline;
+    const limit=chart.thresholds[1].value;
+    const danger=fresh&&temperature&&limit!==null&&chart.points.at(-1)?.value>limit;
+    const state=danger?'danger':fresh?'fresh':!snapshot||!feed||feed.status==='empty'?'waiting':'stale';
+    const status=chart.root.querySelector('.trend-state');
+    setText(status,danger?'Temperature danger':state==='fresh'?(temperature&&limit===null?'Collecting 30 s baseline':'Live samples'):state==='waiting'?'Waiting for samples':'Stale · history only');
+    setAttr(status,'data-state',state);
     chart.now=Math.max(chart.now,estimatedNow||0);
     const second=Math.floor(chart.now/1000);
     if(chart.dirty||chart.second!==second){chart.draw();chart.dirty=false;chart.second=second;}

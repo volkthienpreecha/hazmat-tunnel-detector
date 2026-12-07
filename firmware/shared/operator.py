@@ -64,7 +64,10 @@ class OperatorGateway:
                 if record is not None:
                     request,at,owner=record
                     if owner==self.usb.owner and self.usb.live(now) and elapsed(now,at)<500:
-                        self.usb.ack(request,ack['accepted'],'rover')
+                        reason=None
+                        if not ack['accepted'] and not ack['motion']['armed']:
+                            reason='rover reports '+ack['motion']['reason']
+                        self.usb.ack(request,ack['accepted'],'rover',reason)
 
     def step(self,now):
         if self.usb.expire(now):self._disarm()
@@ -72,10 +75,12 @@ class OperatorGateway:
         self.pending={key:value for key,value in self.pending.items() if elapsed(now,value[1])<500}
         self.probes={key:at for key,at in self.probes.items() if elapsed(now,at)<500}
         if self.last_heartbeat is None or elapsed(now,self.last_heartbeat)>=50:
-            probe=self.probe_seq;self.probe_seq+=1
+            probe=self.probe_seq
             permit=self.remote.get('permit',0) if self.remote else 0
-            if self.peer.send('heartbeat',dict(operator_online=self.usb.live(now) and not self.scanning,permit=permit,probe=probe)) is not None:self.probes[probe]=now
-            self.last_heartbeat=now
+            if self.peer.send('heartbeat',dict(operator_online=self.usb.live(now) and not self.scanning,permit=permit,probe=probe)) is not None:
+                self.probes[probe]=now
+                self.probe_seq+=1
+                self.last_heartbeat=now
         # USB requests were already batched, so queued stop priority is retained.
         # Do not leave the heartbeat permission waiting through another USB tick.
         self.peer.flush(now)

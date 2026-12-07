@@ -123,11 +123,21 @@ requests a two-second centering action with zero throttle, arming if needed.
 Its duration begins only after the accepted rover arm reply and fresh armed
 telemetry. Releasing C does not cancel this finite action. W/S can take over
 immediately, and selecting A/D replaces it with retained steering. Stale links
-and a stop latch block centering. Connection, focus or peer recovery never
-replays an earlier steering or propulsion intent.
+and a stop latch block centering. After a radio-only interruption, a fresh
+keyboard repeat within one second can resume the still-held throttle and steering keys through the
+normal arm handshake if both sessions and the channel stay unchanged.
 The standalone Arm/Disarm/Reset buttons and timed-inspection panel were removed
 from this view. Existing firmware inspection timing remains unchanged. Keep the
 page focused and the USB gateway connected throughout.
+
+For a manual RC disarm, compare the rover's reason with the gateway's link
+ages in the same log entry. On the updated rover, `gateway link lost` means
+the last valid operator permit reached its 250 ms deadline. `USB lease expired`
+can follow an explicit offline heartbeat from the gateway. `peer timeout`
+takes precedence when no valid heartbeat has refreshed the motion watchdog.
+Earlier rover builds can report `sensors not ready` for a missing permit.
+The logged permit and probe identify the telemetry seen by the gateway.
+They do not confirm that the rover received the return heartbeat.
 
 Held keys, active click actions and retained RC steering renew commands at 100 ms.
 Release or click expiry commands zero throttle.
@@ -410,7 +420,7 @@ target gradually. Releasing steering keys holds the chosen angle; W/S does not
 re-centre it. The rate is 0.5 normalized units/second (about 2s from centre to either
 configured limit); a tap or steering-button click nudges 5% of the centre-to-limit
 range. Opposite steering keys held together pause adjustment. Centre/C clears
-held steering and selects neutral. Focus, stop, session and link-loss cleanup also
-clear the held keys, so recovery requires a fresh gesture. Servo pulse limits and
+held steering and selects neutral. Focus loss, emergency stop, a session or
+channel change, or a USB disconnect cancels held-key recovery. Servo pulse limits and
 all control deadlines remain unchanged; percentage is configured travel, not a
 measured wheel angle.

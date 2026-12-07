@@ -143,6 +143,7 @@ class ManualRadioTests(unittest.TestCase):
                     self.assertTrue(r.motion.armed)
                 r.step(granted_at+250)
                 self.assertFalse(r.motion.armed)
+                if mode=='manual_rc':self.assertEqual(r.motion.reason,'gateway link lost')
 
     def test_offline_heartbeat_immediately_revokes_a_valid_grant(self):
         r,g=self.start()
@@ -154,6 +155,7 @@ class ManualRadioTests(unittest.TestCase):
         g.peer.flush(1300);r.step(1300)
         self.assertIsNone(r.operator_at)
         self.assertFalse(r.motion.armed)
+        self.assertEqual(r.motion.reason,'USB lease expired')
 
     def test_usb_arm_uses_queued_radio_telemetry_before_selecting_its_permit(self):
         r,g=self.start();self.run_ticks(1200,1300)
@@ -161,10 +163,11 @@ class ManualRadioTests(unittest.TestCase):
         self.command(1380,'heartbeat')
         # The gateway has not polled again, while the rover publishes a new
         # permit. The cached permit will be expired when ARM reaches the rover.
-        r.step(1500)
+        expires=r.permits[old_permit]+250
+        r.step(expires)
         self.assertEqual(g.remote['permit'],old_permit)
-        self.assertIsNone(r._permit(old_permit,1500))
-        self.command(1500,'arm');g.step(1500);r.step(1510)
+        self.assertIsNone(r._permit(old_permit,expires))
+        self.command(expires,'arm');g.step(expires);r.step(expires+10)
         self.assertTrue(r.motion.armed)
         self.assertEqual(r.motion.throttle,0)
 

@@ -29,8 +29,11 @@ class EspNowTransport:
             sta=network.WLAN(network.WLAN.IF_STA);self.sta=sta
             sta.active(False);network.WLAN(network.WLAN.IF_AP).active(False)
             sta.active(True);sta.config(reconnects=0);sta.config(pm=sta.PM_NONE);sta.config(channel=self.options['channel'])
-            raw=espnow.ESPNow();self.raw=raw;raw.active(True)
-            raw.config(rxbuf=4096);raw.set_pmk(self.options['pmk'])
+            raw=espnow.ESPNow();self.raw=raw
+            # MicroPython allocates the receive buffer when ESP-NOW activates.
+            raw.config(rxbuf=4096)
+            raw.active(True)
+            raw.set_pmk(self.options['pmk'])
             raw.add_peer(self.options['peer_mac'],lmk=self.options['lmk'],channel=0,ifidx=network.WLAN.IF_STA,encrypt=True)
         except BaseException:
             self.close();raise

@@ -2,7 +2,7 @@ import copy
 import json
 import unittest
 from hardware_fakes import FakeMachine,Clock
-from firmware.shared.wireless import RadioPeer
+from firmware.shared.wireless import RadioPeer,decode_packet
 from firmware.shared.usb import USBSession
 
 KEY=b'0123456789abcdef0123456789abcdef'
@@ -141,6 +141,23 @@ class NodeTests(unittest.TestCase):
         for now in range(start,end,10):
             if heartbeat and now%100==0:self.command(now,'heartbeat')
             self.r.step(now);self.g.step(now)
+
+    def test_busy_slot_does_not_postpone_due_permit_or_heartbeat(self):
+        r,g=self.setup_nodes(motion_mode='manual_rc')
+        for node,kind in ((r,'telemetry'),(g,'heartbeat')):
+            with self.subTest(kind=kind):
+                peer=node.peer
+                send=peer.transport.send
+                self.assertIsNotNone(peer.send('stop',{}))
+                peer.transport.send=lambda packet:False
+                node.step(1000)
+                self.assertEqual(peer.pending[0],'stop')
+                peer.transport.send=send
+                dest=peer.transport.other
+                dest.queue.clear()
+                node.step(1010)
+                frames=[decode_packet(packet,KEY,bytes.fromhex(peer.receiver.session)) for _,packet in dest.queue]
+                self.assertEqual([frame['kind'] for frame in frames],['stop',kind])
 
     def test_live_usb_radio_arm_drive_obstacle_and_fan_cannot_suppress_auto(self):
         r,g=self.setup_nodes();self.command(1000,'hello');self.run_ticks(1000,1200)

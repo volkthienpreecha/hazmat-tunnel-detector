@@ -314,6 +314,18 @@ async function testManualRcIgnoresSensorsButRequiresLiveControl(browser) {
   },{motion_mode:'manual_rc',manual_throttle_limit:.5,armed,latched,phase:armed?'manual':'idle'});
   try {
     await handshake(page,'native',rc());
+    const fanStart=(await frames(page)).length;
+    await page.keyboard.down('f');
+    const fanOn=await request(page,'fan');
+    assert.deepEqual(fanOn.payload,{on:true});
+    await page.keyboard.down('f');
+    await page.keyboard.up('f');
+    assert.equal((await frames(page)).slice(fanStart).filter(item=>item.action==='fan').length,1,'key repeat and release do not toggle the fan');
+    await ack(page,fanOn.seq);
+    const fanRunning=rc();Object.assign(fanRunning.rover,{fan:true,fan_override:true});
+    await receive(page,fanRunning);
+    await page.keyboard.press('f');
+    assert.deepEqual((await request(page,'fan')).payload,{on:false});
     assert.ok(await page.evaluate(()=>serialFixture.wireRequests.every(x=>Array.isArray(x)&&x.length===6)),'native requests use the compact six-field format');
     await page.getByRole('button',{name:'Steer right',exact:true}).click();
     const proposed=await request(page,'arm');await ack(page,proposed.seq);
@@ -404,6 +416,8 @@ export async function runSerialControlTests(browser) {
   await testGradualHeldSteeringAndRetainedAngle(browser);
   await testDriveRenewalsReplaceRedundantUsbHeartbeats(browser);
   await testGatewayRecoveryRequiresFreshGesture(browser);
+  await testBriefRadioRecoveryWithHeldKey(browser);
+  await testManualRcRecoveryWhileRadioIsLive(browser);
   await testRcCentreActivelyRunsFromIdleAndJoinsPendingSteering(browser);
   await testRcOlderReplyCannotMoveControlFreshnessBackwards(browser);
   await testRcOnlyFreshAcceptedControlRepliesSustainAuthority(browser);
@@ -528,18 +542,103 @@ async function testGatewayRecoveryRequiresFreshGesture(browser) {
   try {
     await handshake(page);await arm(page);await page.keyboard.down('w');
     assert.equal((await request(page,'drive')).payload.throttle,.2);
+    const forward=page.getByRole('button',{name:'Drive forward',exact:true});
+    assert.equal(await forward.evaluate(button=>button.matches('.active.key-held')),true);
     await receive(page,{v:1,type:'hello',gateway_session:next,challenge:'8123456789abcdef'});
     const hello=await request(page,'hello');await ack(page,hello.seq,'queued',true,next);
     const from=(await frames(page)).length;
     await receive(page,snapshot({gateway_session:next}));await page.clock.runFor(200);
     assert.equal((await frames(page)).slice(from).some(item=>['arm','drive'].includes(item.action)),false,
       'automatic radio recovery must not replay a held movement');
-    await page.keyboard.up('w');await page.keyboard.down('w');
+    assert.equal(await forward.evaluate(button=>button.matches('.key-held:not(.active)')),true,'a held key stays visible while drive authority is cleared');
+    await page.keyboard.up('w');
+    assert.equal(await forward.evaluate(button=>button.matches('.key-held')),false);
+    await page.keyboard.down('w');
     const renewed=await request(page,'arm');assert.equal(renewed.gateway_session,next);
     await ack(page,renewed.seq,'rover',true,next);await receive(page,armedSnapshot({gateway_session:next}));
     await page.clock.runFor(100);assert.equal((await request(page,'drive')).payload.throttle,.2);
     await page.keyboard.up('w');assert.deepEqual(errors,[]);
   }finally{await page.close();}
+}
+
+async function testBriefRadioRecoveryWithHeldKey(browser) {
+  for (const outcome of ['held','released','expired','stopped']) {
+    const {page}=await openConsole(browser);
+    try {
+      await handshake(page);await arm(page);await page.keyboard.down('w');
+      await receive(page,armedSnapshot({radio_connected:false,peer_age_ms:550}));
+      const disarm=await request(page,'disarm');
+      if(outcome==='released')await page.keyboard.up('w');
+      if(outcome==='expired')await page.clock.runFor(1050);
+      if(outcome==='stopped')await page.keyboard.press('Escape');
+      await receive(page,snapshot());
+      await ack(page,disarm.seq);
+      const from=(await frames(page)).length;
+      if(outcome==='released'){
+        await page.evaluate(()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'w',repeat:true})));
+      }else{
+        await page.keyboard.down('w');
+      }
+      const recovery=(await frames(page)).slice(from);
+      if(outcome!=='held'){
+        assert.equal(recovery.some(item=>['arm','drive'].includes(item.action)),false,outcome);
+        continue;
+      }
+      assert.deepEqual(recovery.filter(item=>['arm','drive'].includes(item.action)).map(item=>item.action),['arm']);
+      await ack(page,recovery.find(item=>item.action==='arm').seq);
+      await receive(page,armedSnapshot());await page.clock.runFor(100);
+      assert.equal((await request(page,'drive')).payload.throttle,.2);
+      await page.keyboard.up('w');
+    }finally{await page.close();}
+  }
+}
+
+async function testManualRcRecoveryWhileRadioIsLive(browser) {
+  for (const releaseThrottle of [false,true]) {
+    const {page}=await openConsole(browser);
+    const rc=(armed=false,link={})=>snapshot({control_peer_age_ms:0,...link}, {}, {motion_mode:'manual_rc',armed,phase:armed?'manual':'idle'});
+    try {
+      await handshake(page,'native',rc());
+      await page.keyboard.down('w');await page.keyboard.down('a');
+      await ack(page,(await request(page,'arm')).seq);await receive(page,rc(true));
+      for (let interruption=0;interruption<2;interruption++) {
+        await receive(page,rc(true,{radio_connected:false,peer_age_ms:550,control_peer_age_ms:550}));
+        await ack(page,(await request(page,'disarm')).seq);
+        if (releaseThrottle && interruption===0) await page.keyboard.up('w');
+        const from=(await frames(page)).length;
+        await receive(page,rc());await page.keyboard.down('a');
+        const requests=(await frames(page)).slice(from).filter(item=>['drive','arm'].includes(item.action));
+        assert.deepEqual(requests.map(item=>item.action),['arm']);
+        await ack(page,requests[0].seq);await receive(page,rc(true));await page.clock.runFor(100);
+        const drive=(await request(page,'drive')).payload;
+        assert.equal(drive.throttle,releaseThrottle?0:.2);
+        assert.ok(drive.steering>0);
+      }
+    } finally {await page.close();}
+  }
+  const {page}=await openConsole(browser);
+  const rc=(armed=false)=>snapshot({control_peer_age_ms:0}, {}, {motion_mode:'manual_rc',armed,phase:armed?'manual':'idle'});
+  // Match a real gateway frame: radio and USB stay live, but the rover loses its permit.
+  const stopped={...rc(),rover_compact:[3,21,700,null,70,20,1,1,0,0,0,[1,0,6,0,1,0,8,null],
+    [0,0,0,0,0,11,0,0,5000,5000,10000,10000,5000,5000,0,0,.2,1],0,0,0]};
+  delete stopped.rover;
+  try {
+    await handshake(page,'native',rc());await page.keyboard.down('w');
+    await ack(page,(await request(page,'arm')).seq);await receive(page,rc(true));await page.clock.runFor(100);
+    for (const mayResume of [true,false]) {
+      await receive(page,stopped);
+      await ack(page,(await request(page,'disarm')).seq);
+      const before=(await frames(page)).length;
+      await page.keyboard.down('w');
+      const retry=(await frames(page)).slice(before).find(frame=>frame.action==='arm');
+      assert.equal(!!retry,mayResume,'only one retry per physical key hold');
+      if (retry) {
+        await ack(page,retry.seq);await receive(page,rc(true));await page.clock.runFor(100);
+        assert.equal((await request(page,'drive')).payload.throttle,.2);
+      }
+    }
+    await page.keyboard.up('w');
+  } finally {await page.close();}
 }
 
 async function testRcCentreActivelyRunsFromIdleAndJoinsPendingSteering(browser) {

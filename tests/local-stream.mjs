@@ -32,8 +32,8 @@ export async function runLocalStreamTests(browser) {
     assert.match(await page.locator('#notice').innerText(),/Live/);
     await page.clock.runFor(150);
     assert.equal(await page.locator('#gas-level strong').innerText(),'176','stale cards retain their last reading between network polls');
-    assert.match(await page.locator('#gas-level .sample').innerText(),/Last reading · 0s ago · stale/);
-    assert.equal(await page.locator('#gas-level').getAttribute('data-freshness'),'stale');
+    assert.match(await page.locator('#gas-level .sample').innerText(),/^Last reading · 0s ago · uncalibrated$/);
+    assert.equal(await page.locator('#gas-level').getAttribute('data-freshness'),'recent');
     offset=200;gas=208;await page.clock.runFor(60);
     await page.waitForFunction(()=>document.querySelector('#gas-level strong').textContent==='208');
     assert.equal(requests.length,2,'local data refreshes after200ms');
@@ -42,10 +42,10 @@ export async function runLocalStreamTests(browser) {
     await page.clock.runFor(600);
     assert.equal(requests.length,3,'a slow request cannot start overlapping polls');
     release();delay=false;
-    await page.waitForFunction(()=>document.querySelector('#gas-level .sample').textContent.includes('stale'));
+    await page.waitForFunction(()=>document.querySelector('#gas-level strong').textContent==='240');
     assert.equal(await page.locator('#gas-level strong').innerText(),'240','a later real sample may display as stale after response transit, without granting freshness');
     assert.equal(await page.locator('#temperature strong').innerText(),'21.4','response transit expiry retains the previous reading');
-    assert.match(await page.locator('#temperature .sample').innerText(),/Last reading · 0s ago · stale/);
+    assert.match(await page.locator('#temperature .sample').innerText(),/^Last reading · 0s ago$/);
     await page.keyboard.press('ArrowUp');
     assert.ok(requests.every(([path,method])=>path==='/api/state'&&method==='GET'));
     assert.deepEqual(errors,[]);

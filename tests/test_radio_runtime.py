@@ -24,8 +24,10 @@ class RadioRuntimeTests(unittest.TestCase):
                 IF_STA=0;IF_AP=1
                 def __new__(cls,kind):return sta if kind==0 else ap
         class Raw:
-            def active(self,v):pass
-            def config(self,**kw):pass
+            rxbuf=528
+            def active(self,v):
+                if v:self.allocated_rxbuf=self.rxbuf
+            def config(self,rxbuf):self.rxbuf=rxbuf
             def set_pmk(self,v):self.pmk=v
             def add_peer(self,mac,**kw):self.peer=(mac,kw)
             def send(self,mac,data,sync):self.sent=(mac,data,sync);return True
@@ -35,6 +37,7 @@ class RadioRuntimeTests(unittest.TestCase):
             MAX_DATA_LEN=250
             def ESPNow(self):return raw
         t=EspNowTransport(rover_config(),Network(),ESPN())
+        self.assertEqual(raw.allocated_rxbuf,4096)
         self.assertTrue(raw.peer[1]['encrypt']);self.assertEqual(raw.peer[1]['channel'],0);self.assertEqual(len(raw.peer[1]['lmk']),16)
         t.send(b'x');self.assertFalse(raw.sent[2]);t.recv();self.assertEqual(raw.timeout,0)
         self.assertEqual(sta.values['reconnects'],0)
