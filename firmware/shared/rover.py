@@ -104,7 +104,7 @@ class RoverNode:
         self.hazard=Hazard(0 if self.bench else warmup,warning,danger,temp_warning,temp_danger)
         self.local={};self.last_sample=None;self.last_send=None;self.operator_at=None;self.drive_at=None
         self.permits={};self.next_permit=0;self.probe=0;self.responses=[];self.fan_override=False;self.fan_at=None
-        self.channel=getattr(peer.transport,'channel',None)
+        self.channel=getattr(getattr(peer,'transport',None),'channel',None)
 
     def _stop_manual_fan(self):
         if self.fan_test or self.manual_rc:self.fan_override=False;self.fan_at=None

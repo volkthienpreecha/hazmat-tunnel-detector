@@ -29,6 +29,9 @@ def restart_peer(c,radio):
 async def rover_main(config=None):
     import machine,time
     c=load_config() if config is None else config
+    if c.get('network_mode')=='control_stream_v1':
+        from .stream_apps import rover_main as run
+        return await run(c)
     hardware=None;radio=None
     try:
         hardware=RoverHardware(c);hardware.safe();radio=open_radio(c)
@@ -57,6 +60,9 @@ def validate_gateway(c):
 async def gateway_main(config=None):
     import machine,time
     c=load_config() if config is None else config;validate_gateway(c)
+    if c.get('network_mode')=='control_stream_v1':
+        from .stream_apps import gateway_main as run
+        return await run(c)
     radio=None;cloud=None
     try:
         radio=open_radio(c)

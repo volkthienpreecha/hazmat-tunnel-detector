@@ -10,6 +10,9 @@ ACK_STAGES=('queued','rover','rejected')
 
 
 def encode_usb(message):
+    if message.get('type')=='state' and message.get('protocol')=='control_stream_v1':
+        from .stream import pack_usb_state
+        return PREFIX+json.dumps(pack_usb_state(message),separators=(',',':')).encode()+b'\n'
     if 'action' in message:
         if not _valid_request(message):raise ValueError('invalid application request')
         action=message['action'];payload=message['payload']
@@ -32,6 +35,9 @@ def encode_usb(message):
 
 def expand_usb(message):
     if isinstance(message,list):
+        if len(message)>1 and message[1]=='s':
+            from .stream import unpack_usb_state
+            return unpack_usb_state(message)
         if len(message)>1 and message[1]=='a':
             if len(message) not in (7,8) or type(message[5]) is not int or message[5] not in (0,1) or type(message[6]) is not int or not 0<=message[6]<len(ACK_STAGES):raise ValueError('invalid compact acknowledgement')
             compact=message
@@ -161,11 +167,11 @@ class StdioUSB:
         if message.get('type')=='state':self.state=line
         elif len(self.queue)<8:self.queue.append(line)
 
-    def flush(self):
+    def flush(self,chunks=4):
         # Native ESP32 USB Serial/JTAG has a64B FIFO. Each write must flush
         # that FIFO; a larger native write can time out and silently lose bytes.
         # Keep a bounded256B tick while servicing the host between packets.
-        for _ in range(4):
+        for _ in range(chunks):
             if not self.pending:
                 # Reuse the remainder of this tick after a short ACK. Reserve
                 # a latest-state slot under sustained command/reply pressure.
