@@ -41,9 +41,9 @@ export async function runTrendTests(browser) {
     assert.equal(await chart('gas').locator('[data-threshold="30000"]').getAttribute('visibility'),'hidden','far-off thresholds do not flatten the sample range');
     assert.equal(await page.locator('#gas-trend .trend-scale').count(),1,'the adaptive range is labelled');
     assert.match(await page.locator('#gas-trend .trend-scale').innerText(),/Auto scale.*raw ADC.*Warning 30000.*above.*Danger 45000.*above/i,'off-range thresholds retain their values and direction');
-    assert.match(await page.locator('#temperature-trend .trend-scale').innerText(),/Fixed scale · 16–30 °C/,'temperature uses the requested fixed range');
+    assert.match(await page.locator('#temperature-trend .trend-scale').innerText(),/Fixed scale · 15–25 °C/,'temperature uses the requested fixed range');
     const firstY=(await plotValues('temperature'))[0];
-    assert.ok(firstY>50&&firstY<150,'a constant sample has a nonzero padded range');
+    assert.ok(firstY>18&&firstY<180,'an in-range sample appears inside the fixed plot');
     const controlsTop=await page.locator('#operator').evaluate(node=>node.getBoundingClientRect().top+scrollY);
     const graphsTop=await page.locator('#trends').evaluate(node=>node.getBoundingClientRect().top+scrollY);
     const readingsTop=await page.locator('#environment').evaluate(node=>node.getBoundingClientRect().top+scrollY);
@@ -56,7 +56,7 @@ export async function runTrendTests(browser) {
     sample=200;temperature=24;gas=200;await tick();
     assert.equal(await count('temperature'),'2');
     const temperatureY=await plotValues('temperature');
-    assert.ok(Math.abs(temperatureY[0]-temperatureY[1]-5.79)<.03,'temperature changes use the fixed 16–30 scale');
+    assert.ok(Math.abs(temperatureY[0]-temperatureY[1]-8.1)<.03,'temperature changes use the fixed 15–25 scale');
     await tick(300);
     assert.equal(await count('gas'),'1','two readings in one window produce one point');
     await chart('gas').focus();await page.keyboard.press('End');
@@ -100,7 +100,7 @@ export async function runTrendTests(browser) {
     assert.equal(await chart('gas').locator('[data-threshold="30000"]').getAttribute('visibility'),'visible');
     await chart('gas').focus();await page.keyboard.press('End');
     assert.match(await page.locator('#gas-trend .trend-readout').innerText(),/30000 raw ADC/,'the first point after a gap starts a new average');
-    assert.match(await page.locator('#temperature-trend .trend-scale').innerText(),/Fixed scale · 16–30 °C/);
+    assert.match(await page.locator('#temperature-trend .trend-scale').innerText(),/Fixed scale · 15–25 °C/);
     sample=now+200;temperature=40;gas=45000;await tick(650);
     assert.match(await temperatureStatus.innerText(),/Collecting 30 s baseline/);
     assert.match(await page.locator('#temperature-trend .trend-scale').innerText(),/2 samples above range/);
@@ -126,7 +126,7 @@ export async function runTrendTests(browser) {
     const firstGasEnd=Math.floor(sample/250)*250+250;
     sample=firstGasEnd;temperature=-4.5;gas=1;await tick(650);
     const negativeY=await plotValues('temperature');
-    assert.ok(Math.abs(negativeY[0]-negativeY[1]-5.79)<.03,'out-of-range raw values are retained without clamping or changing the scale');
+    assert.ok(Math.abs(negativeY[0]-negativeY[1]-8.1)<.03,'out-of-range raw values are retained without clamping or changing the scale');
     assert.equal(await count('gas'),'2','autoscaling never fabricates samples');
     assert.ok((await plotValues('gas'))[0]<=180,'zero ADC remains within the plot');
     await chart('gas').focus();await page.keyboard.press('End');

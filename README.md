@@ -89,7 +89,7 @@ watchdog handling.
 The dashboard updates readings without reloading the page. If a sensor stops
 reporting, its last reading stays visible with its age and a stale label. The
 history plots show received samples and leave gaps where data is unavailable.
-Temperature uses a fixed 16–30°C axis. The temperature graph flags danger above
+Temperature uses a fixed 15–25°C axis. The temperature graph flags danger above
 the first 30 seconds' average plus 2°C for the current page session. Gas uses an adaptive axis spanning at least
 512 raw ADC counts, with its current range labelled below the plot. Thresholds
 outside that range are listed rather than forcing small changes into a flat line.
