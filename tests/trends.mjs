@@ -20,12 +20,15 @@ export async function runTrendTests(browser) {
     }
     const name=path==='/'?'index.html':path.slice(1);let body=await readFile('dist/'+name);
     if(path==='/')body=Buffer.from(body.toString().replace('data-mode="cloud"','data-mode="local"'));
-    return route.fulfill({body,contentType:{'index.html':'text/html','style.css':'text/css','app.js':'text/javascript','operator.js':'text/javascript'}[name]});
+    return route.fulfill({body,contentType:{'index.html':'text/html','style.css':'text/css','app.js':'text/javascript','stream-controls.js':'text/javascript'}[name]});
   });
   const chart=id=>page.locator(`#${id}-trend svg`);
   const count=id=>chart(id).getAttribute('data-count');
   const plotValues=async id=>(await chart(id).locator('.trend-points').getAttribute('d')).match(/M[\d.-]+,([\d.-]+)/g).map(point=>Number(point.split(',')[1]));
-  const tick=async (advance=200)=>{now+=advance;await page.clock.runFor(advance);};
+  const tick=async (advance=200)=>{
+    now+=advance;await page.clock.runFor(advance);
+    await page.waitForFunction(()=>!polling);
+  };
   try {
     await page.goto('http://fixture.test/');
     assert.equal(await page.locator('[data-trend-chart] svg').count(),2,'two real sensor trend plots exist');

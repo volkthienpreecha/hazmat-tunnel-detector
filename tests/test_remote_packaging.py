@@ -20,7 +20,7 @@ class RemotePackagingTests(unittest.TestCase):
                     self.assertEqual(c['motor_layout'],'dual_channel');self.assertEqual(c['motor_standby_mode'],'hardwired_high')
                     self.assertEqual([c['pins'][k] for k in ('motor_left_pwm','motor_left_a','motor_left_b','motor_right_pwm','motor_right_a','motor_right_b')],[16,17,18,8,14,15])
                     self.assertFalse(c['fan_test_confirmed']);self.assertFalse(c['fan_powered'])
-                for name in ('wireless','radio','rover','operator','usb','remote_apps','demo'):
+                for name in ('wireless','radio','rover','usb','remote_apps','stream','stream_apps','stream_trace','demo'):
                     self.assertTrue((dest/'shared'/(name+'.py')).exists())
                 self.assertEqual((dest/'shared/telemetry.py').exists(),role=='gateway')
                 self.assertFalse((dest/'config.local.json').exists())

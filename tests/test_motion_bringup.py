@@ -142,7 +142,7 @@ class SignalTests(unittest.TestCase):
 
     def test_combined_rover_signals_preserve_sensor_pins_and_keep_other_channel_low(self):
         from firmware.bringup.signal_test import SignalTest
-        from test_rover_gateway import rover_config
+        from rover_fakes import rover_config
         c=rover_config();machine=FakeMachine();test=SignalTest(c,machine,Clock(),loads_disconnected=True)
         self.assertEqual(machine.events,[])
         test.motor_pwm(.25,20,channel='left');test.direction(1,20,channel='right');test.servo(1500,20)
@@ -154,7 +154,7 @@ class SignalTests(unittest.TestCase):
 
     def test_rover_servo37_signal_test_starts_inert_and_cleans_up_50hz_pwm(self):
         from firmware.bringup.signal_test import SignalTest
-        from test_rover_gateway import rover_config
+        from rover_fakes import rover_config
         c=rover_config();machine=FakeMachine();test=SignalTest(c,machine,Clock(),loads_disconnected=True)
         self.assertEqual(machine.events,[])
         test.servo(1500,20)

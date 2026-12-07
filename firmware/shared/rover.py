@@ -86,10 +86,9 @@ class RoverHardware:
         if self.reader is not None:self.reader.safe()
 
 
-class RoverNode:
-    def __init__(self,c,hardware,peer,clock=None):
-        self.c,self.hardware,self.peer=c,hardware,peer;self.bench=hardware.bench;self.fan_test=c.get('rover_mode')=='fan_test'
-        self.clock=clock
+class RoverTelemetry:
+    def __init__(self,c,hardware):
+        self.c,self.hardware=c,hardware;self.bench=hardware.bench;self.fan_test=c.get('rover_mode')=='fan_test'
         self.manual_rc=c.get('motion_mode','hazard_range_guarded')=='manual_rc'
         self.motion=Motion(c.get('allow_clear_path_retreat',False),c.get('inspection_ms',5000),c.get('turnaround_ms',500),
                            c.get('safety'),c.get('motion_mode','hazard_range_guarded'),c.get('demo_timing'))
@@ -102,26 +101,18 @@ class RoverNode:
         warmup=c.get('gas_warmup_ms',60000)
         if self.manual_rc and not number(warmup,0,86400000):warmup=60000
         self.hazard=Hazard(0 if self.bench else warmup,warning,danger,temp_warning,temp_danger)
-        self.local={};self.last_sample=None;self.last_send=None;self.operator_at=None;self.drive_at=None
-        self.permits={};self.next_permit=0;self.probe=0;self.responses=[];self.fan_override=False;self.fan_at=None
-        self.channel=getattr(getattr(peer,'transport',None),'channel',None)
-
-    def _stop_manual_fan(self):
-        if self.fan_test or self.manual_rc:self.fan_override=False;self.fan_at=None
+        self.local={};self.last_sample=None
+        self.fan_override=False
 
     def _fan(self):
         if self.fan_test or self.manual_rc:return self.fan_override
         return None if self.bench else self.hazard.fan or self.fan_override
 
-    def _permit(self,value,now):
-        at=self.permits.get(value) if type(value) is int else None
-        return at if at is not None and elapsed(now,at)<250 else None
-
     def _snapshot(self):
         state=self.motion.snapshot();state['outputs_enabled']=not self.bench and self.motion.armed
         return state
 
-    def state(self,now,permit=0):
+    def state(self,now):
         local=self.local;age=elapsed(now,self.last_sample) if self.last_sample is not None else None
         distance_age=local.get('distance_age_ms')
         distance_age=distance_age+age if type(distance_age) is int and age is not None else None
@@ -135,83 +126,4 @@ class RoverNode:
                     gas_uv=local.get('gas_uv'),fan_installed=self.c.get('fan_installed',False),fan_requested=False if self.fan_test or self.manual_rc else self.hazard.fan,
                     fan_override=self.fan_override,fan=self._fan(),
                     sensor_status=statuses,sensors=dict(distance_cm=local.get('distance_cm') if valid else None,distance_valid=valid,distance_age_ms=distance_age),
-                    motion=self._snapshot(),permit=permit,probe=self.probe,bench=self.bench)
-
-    def step(self,now):
-        m=self.motion;peer=self.peer
-        # Read local safety inputs first. A renewal or stop can arrive during
-        # a blocking sensor read. Poll it before deciding authority, and check
-        # every permit against its original issue time at read completion.
-        if self.last_sample is None or elapsed(now,self.last_sample)>=100:
-            try:self.local=self.hardware.read()
-            except Exception:self.local={}
-            if self.clock is not None:now=self.clock()
-            self.last_sample=now;self.hazard.update(now,self.local.get('gas_raw'),self.local.get('temperature_c'))
-        channel=getattr(peer.transport,'channel',None)
-        if channel!=self.channel:
-            m.halt('radio channel changed');self._stop_manual_fan();self.operator_at=None;self.drive_at=None;peer.invalidate();self.channel=channel
-            self.responses=[];self.permits={}
-        commands=[]
-        frames=peer.poll(now)
-        if self.clock is not None:now=self.clock()
-        for frame,changed in frames:
-            if changed:
-                if any(command['kind']=='stop' for command in commands):m.command(now,'stop',{})
-                m.halt('peer restarted');self._stop_manual_fan();self.operator_at=None;self.drive_at=None
-                commands=[];self.responses=[];self.permits={}
-            if frame['kind']=='heartbeat':
-                data=frame['data'];self.probe=data['probe'];at=self._permit(data.get('permit'),now)
-                if data.get('operator_online') is not True:self.operator_at=None
-                elif at is not None:self.operator_at=at;m.heartbeat(now)
-                # An unusable online permit cannot revoke an earlier valid
-                # grant. Its original issue time still expires after250ms.
-            elif frame['kind'] in ('arm','drive','inspect','stop','disarm','reset','fan'):commands.append(frame)
-        operator=self.operator_at is not None and elapsed(now,self.operator_at)<250
-        current=self.state(now)
-        inputs=dict(current['sensors'],ready=operator and (self.manual_rc or bool(self.local)) and not self.bench,hazard=current['hazard'])
-        if self.manual_rc and not self.bench and not operator:
-            inputs['ready_reason']='USB lease expired' if self.operator_at is None else 'gateway link lost'
-        if m.phase=='manual' and self.drive_at is not None and elapsed(now,self.drive_at)>=450:m.halt('command expired');self._stop_manual_fan()
-        m.update(now,inputs)
-        if not operator:m.halt('USB lease expired');self._stop_manual_fan()
-        if not m.armed:self.drive_at=None
-        replies=[]
-        for frame in commands:
-            kind,data=frame['kind'],frame['data'];at=self._permit(data.get('permit'),now);ok=False
-            if kind=='stop':ok=m.command(now,'stop',{});self._stop_manual_fan();self.drive_at=None
-            elif kind=='disarm':m.halt('disarmed');self._stop_manual_fan();self.drive_at=None;ok=True
-            elif kind=='fan' and self.fan_test and at is not None and operator and (not m.latched or not data['on']):
-                if data['on']:
-                    if not self.fan_override:self.fan_at=now
-                    self.fan_override=True
-                else:self._stop_manual_fan()
-                ok=True
-            elif at is not None and not self.bench and operator:
-                if kind=='fan':
-                    if not self.manual_rc or not m.latched or not data['on']:self.fan_override=data['on'];ok=True
-                else:
-                    payload={k:v for k,v in data.items() if k!='permit'}
-                    ok=m.command(now,kind,payload)
-                    if ok and kind=='drive':self.drive_at=at
-                    elif ok and kind in ('arm','reset'):self.drive_at=None
-            replies.append((frame['seq'],ok))
-        m.update(now,inputs)
-        if self.bench:m.halt('hardware disabled')
-        if not m.armed:self.drive_at=None
-        if self.fan_test and (m.latched or self.fan_at is None or elapsed(now,self.fan_at)>=5000):self._stop_manual_fan()
-        self.hardware.apply(self._snapshot(),self._fan())
-        for seq,accepted in replies:
-            if len(self.responses)<8:self.responses.append(dict(seq=seq,accepted=accepted,motion=self._snapshot()))
-        if self.responses and peer.send('ack',self.responses[0]) is not None:
-            self.responses.pop(0)
-            # Release the single outbound slot before publishing a fresh permit.
-            peer.flush(now)
-        if self.last_send is None or elapsed(now,self.last_send)>=50:
-            permit=self.next_permit
-            if peer.send('telemetry',self.state(now,permit)) is not None:
-                self.permits={key:at for key,at in self.permits.items() if elapsed(now,at)<500}
-                self.permits[permit]=now
-                self.next_permit+=1
-                self.last_send=now
-        # Publish fresh permits/ACKs before the next potentially slow sensor tick.
-        peer.flush(now)
+                    motion=self._snapshot(),permit=0,probe=0,bench=self.bench)

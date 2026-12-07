@@ -77,15 +77,17 @@ class ReconnectTests(unittest.TestCase):
 
     def test_offline_writes_are_rejected_before_entering_the_serial_queue(self):
         from firmware.shared.usb import encode_usb
+        from firmware.shared.stream import usb_control
         bridge=module.Bridge(Port(),reconnect=lambda:Port());bridge.serial_lost()
         class NoQueue:
             def acquire(self,**kwargs):raise AssertionError('offline write entered the queue')
         bridge.write_lock=NoQueue()
-        command=encode_usb(dict(v=1,session='a'*16,gateway_session='b'*16,seq=1,action='drive',payload=dict(throttle=.5,steering=1)))
+        command=usb_control(dict(v=1,session='a'*16,seq=1,throttle=.5,steering=1,fan=False,enabled=True,stop=False,reset=False))
         with self.assertRaises(OSError):bridge.write(command)
 
     def test_old_reader_bytes_cannot_restore_freshness_after_reconnect(self):
         from firmware.shared.usb import encode_usb
+        from firmware.shared.stream import usb_control
         now=[0.0];bridge=module.Bridge(Port(),reconnect=lambda:Port());bridge.clock=lambda:now[0]
         bridge.serial_lost();now[0]=.5;bridge.pump_once()
         stale=encode_usb(dict(v=1,type='state',radio_connected=True))
@@ -94,6 +96,7 @@ class ReconnectTests(unittest.TestCase):
 
     def test_diagnostics_distinguish_usb_error_from_radio_session_rotation(self):
         from firmware.shared.usb import encode_usb
+        from firmware.shared.stream import usb_control
         bridge=module.Bridge(Port(failed=True),reconnect=lambda:Port())
         status=getattr(bridge,'status',None)
         self.assertIsNotNone(status,'persistent connection diagnostics must identify the failed layer')
@@ -112,8 +115,9 @@ class ReconnectTests(unittest.TestCase):
 
     def test_a_write_deadline_is_reported_without_claiming_usb_was_lost(self):
         from firmware.shared.usb import encode_usb
+        from firmware.shared.stream import usb_control
         bridge=module.Bridge(Port())
-        request=encode_usb(dict(v=1,session='a'*16,gateway_session='b'*16,seq=1,action='heartbeat',payload={}))
+        request=usb_control(dict(v=1,session='a'*16,seq=1,throttle=0,steering=0,fan=False,enabled=False,stop=False,reset=False))
         with self.assertRaises(OSError):bridge.write(request,expires_at=0)
         status=getattr(bridge,'status',None)
         self.assertIsNotNone(status)

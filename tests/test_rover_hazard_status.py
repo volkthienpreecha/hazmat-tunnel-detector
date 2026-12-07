@@ -1,10 +1,10 @@
 """Live environmental classification must not grant propulsion authority."""
 import copy
 import unittest
-from firmware.shared.rover import RoverNode, RoverHardware
-from firmware.shared.wireless import RadioPeer
+from firmware.shared.rover import RoverHardware
+from firmware.shared.stream import StreamRover
 from hardware_fakes import FakeMachine, Clock
-from test_rover_gateway import rover_config, Sensors, Medium, KEY
+from rover_fakes import rover_config, Sensors
 
 
 class RoverHazardStatusTests(unittest.TestCase):
@@ -14,14 +14,13 @@ class RoverHazardStatusTests(unittest.TestCase):
         values=dict(gas=gas,temperature=temperature)
         original=hardware.read
         hardware.read=lambda:dict(original(),gas_raw=values['gas'],temperature_c=values['temperature'])
-        a,b=Medium(b'\x02aaaaa'),Medium(b'\x02bbbbb');a.other=b;b.other=a
-        peer=RadioPeer(a,b.mac,KEY,b'rover123')
-        node=RoverNode(c,hardware,peer)
+        c['motion_mode']='manual_rc'
+        node=StreamRover(c,hardware)
         return node,hardware,values
 
     def test_live_normal_is_reported_while_bench_propulsion_stays_disabled(self):
         node,hardware,_=self.node()
-        node.step(0);state=node.state(0)
+        node.sample(0);state=node.state(0)
         self.assertEqual(state['hazard'],'normal')
         self.assertTrue(state['bench']);self.assertFalse(state['motion']['armed'])
         self.assertFalse(state['motion']['outputs_enabled'])
@@ -31,43 +30,43 @@ class RoverHazardStatusTests(unittest.TestCase):
     def test_temperature_boundaries_use_35_warning_and_40_danger(self):
         for temp,want in ((34.99,'normal'),(35,'warning'),(39.99,'warning'),(40,'danger')):
             with self.subTest(temp=temp):
-                node,_,_=self.node(temperature=temp);node.step(0)
+                node,_,_=self.node(temperature=temp);node.sample(0)
                 self.assertEqual(node.state(0)['hazard'],want)
 
     def test_gas_danger_is_instantaneous_and_temperature_need_not_be_high(self):
-        node,_,values=self.node();node.step(0)
-        values['gas']=45000;node.step(100)
+        node,_,values=self.node();node.sample(0)
+        values['gas']=45000;node.sample(100)
         self.assertEqual(node.state(100)['hazard'],'danger')
-        self.assertEqual(node.hazard.temp,23)
+        self.assertEqual(node.telemetry.hazard.temp,23)
 
     def test_gas_warning_uses_five_sensor_samples_not_every_loop_tick(self):
         node,_,values=self.node()
-        for now in range(0,500,100):node.step(now)
+        for now in range(0,500,100):node.sample(now)
         values['gas']=40000
         for now in range(500,800,100):
-            node.step(now)
+            node.sample(now)
             self.assertEqual(node.state(now)['hazard'],'normal')
             for tick in range(now+10,now+100,10):node.step(tick)
             self.assertEqual(node.state(now+90)['hazard'],'normal')
-        node.step(800)
+        node.sample(800)
         self.assertEqual(node.state(800)['hazard'],'warning')
 
     def test_clear_requires_strict_temperature_and_gas_limits_for_three_seconds(self):
-        node,_,values=self.node(gas=45000);node.step(0)
+        node,_,values=self.node(gas=45000);node.sample(0)
         values.update(gas=27000,temperature=33)
-        for now in range(100,4100,100):node.step(now)
+        for now in range(100,4100,100):node.sample(now)
         self.assertEqual(node.state(4000)['hazard'],'danger')
         values.update(gas=1000,temperature=32.9)
-        node.step(4100)
-        for now in range(4200,7100,100):node.step(now)
+        node.sample(4100)
+        for now in range(4200,7100,100):node.sample(now)
         self.assertEqual(node.state(7000)['hazard'],'danger')
-        node.step(7100)
+        node.sample(7100)
         self.assertEqual(node.state(7100)['hazard'],'normal')
 
     def test_missing_sensor_or_adc_rail_reports_fault_instead_of_normal(self):
         for gas,temp in ((None,23),(0,23),(65535,23),(1000,None)):
             with self.subTest(gas=gas,temp=temp):
-                node,_,_=self.node(gas,temp);node.step(0)
+                node,_,_=self.node(gas,temp);node.sample(0)
                 self.assertEqual(node.state(0)['hazard'],'fault')
                 self.assertFalse(node.state(0)['motion']['outputs_enabled'])
 

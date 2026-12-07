@@ -16,7 +16,7 @@ import time
 import urllib.request
 from urllib.parse import parse_qs,urlsplit
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from firmware.shared.usb import PREFIX,MAX_LINE,encode_usb,expand_usb,valid_payload
+from firmware.shared.usb import PREFIX,MAX_LINE,expand_usb
 from firmware.shared.telemetry import feeds,options
 from firmware.shared.stream import USB_PREFIX as STREAM_PREFIX,expand_control,usb_control
 
@@ -68,9 +68,9 @@ def link_snapshot(state):
 
 
 class Bridge:
-    def __init__(self,serial,reconnect=None,link_logger=None,input_logger=None,stream_mode=False):
+    def __init__(self,serial,reconnect=None,link_logger=None,input_logger=None):
         self.serial=serial;self.lock=threading.Lock();self.write_lock=threading.Lock()
-        self.stream_mode=stream_mode;self.stream_owner=None
+        self.stream_owner=None
         self.changed=threading.Condition(self.lock)
         self.clock=time.monotonic;self.connections={};self.last_connection=None
         self.rows=deque(maxlen=64);self.cursor=0;self.buffer=bytearray();self.discard=False
@@ -81,7 +81,6 @@ class Bridge:
         self.link_logger=link_logger
         self.input_logger=input_logger
         self.last_motion_output=None
-        self.last_drive_at=None
         self.counts=dict(serial_errors=0,serial_reopens=0,write_timeouts=0,read_overruns=0,radio_offline=0,radio_session_changes=0)
 
     def _event(self,kind,**details):
@@ -123,10 +122,6 @@ class Bridge:
                     if not self.discard and self.buffer.startswith(PREFIX):
                         try:value=expand_usb(json.loads(self.buffer[len(PREFIX):]))
                         except (ValueError,TypeError,KeyError,IndexError,UnicodeError):value=None
-                        if self.input_logger is not None and isinstance(value,dict) and value.get('type')=='ack':
-                            self._input('usb_ack',**{key:value.get(key) for key in
-                                        ('request_seq','stage','accepted','reason','gateway_session')},
-                                        operator_session=value.get('session'))
                         if isinstance(value,dict) and value.get('v')==1 and value.get('type')=='state':
                             previous=self.latest
                             if previous is not None:
@@ -195,61 +190,20 @@ class Bridge:
             return dict(cursor=self.cursor,lost=False,data=base64.b64encode(data).decode(),**link)
 
     def write(self,data,connection=None,expires_at=None):
-        if self.stream_mode:return self.write_stream(data,connection,expires_at)
         with self.lock:
-            if not self.running or not self.connected:raise OSError('local serial connection unavailable')
-            generation=self.generation
-        deadline=min(expires_at if expires_at is not None else float('inf'),self.clock()+WRITE_WAIT_S)
-        if not isinstance(data,bytes) or len(data)>MAX_LINE or not data.startswith(PREFIX) or not data.endswith(b'\n') or b'\n' in data[:-1]:raise ValueError('one protocol line required')
-        if any(byte<32 or byte>126 for byte in data[:-1]):raise ValueError('REPL control bytes forbidden')
-        try:value=expand_usb(json.loads(data[len(PREFIX):]))
-        except (ValueError,UnicodeError):raise ValueError('invalid protocol JSON')
-        if not isinstance(value,dict) or set(value)!=set(('v','session','seq','gateway_session','action','payload')) or value['v']!=1 or not valid_payload(value['action'],value['payload']):raise ValueError('invalid application request')
-        if value['action'] not in ('hello','heartbeat','arm','drive','inspect','stop','disarm','reset','fan'):raise ValueError('unknown request')
-        def identity(value):return isinstance(value,str) and len(value)==16 and all(c in '0123456789abcdef' for c in value)
-        if type(value['v']) is not int or not identity(value['session']) or not identity(value['gateway_session']) or type(value['seq']) is not int or not 0<=value['seq']<2147483647:raise ValueError('invalid request identity/sequence')
-        if value['action']=='hello' and not identity(value['payload'].get('challenge')):raise ValueError('invalid gateway challenge')
-        data=encode_usb(value)
-        remaining=deadline-self.clock()
-        def expired():
-            with self.lock:self.counts['write_timeouts']+=1;self._event('write_deadline')
-            raise OSError('local serial write queue expired')
-        if remaining<=0 or not self.write_lock.acquire(timeout=remaining):expired()
-        try:
-            if self.clock()>=deadline:expired()
-            with self.lock:
-                self._connection(connection)
-                if not self.running or not self.connected or generation!=self.generation:raise OSError('local serial connection unavailable')
-            try:
-                if self.serial.write(data)!=len(data):raise OSError('partial serial write; control lease will expire')
-            except OSError as error:
-                self.serial_lost('write',error);raise
-            with self.lock:
-                if not self.connected or generation!=self.generation:raise OSError('USB connection changed during write')
-                self.last_request=value;self.last_connection=connection
-                action=value['action']
-                if action not in ('hello','heartbeat'):
-                    self._input('usb_command',action=action,seq=value['seq'],gateway_session=value['gateway_session'],
-                                operator_session=value['session'],**(value['payload'] if action in ('drive','fan') else {}))
-                if action=='drive':self.last_drive_at=self.clock()
-                if action in ('disarm','stop') and self.last_drive_at is not None:
-                    since_drive_ms=int((self.clock()-self.last_drive_at)*1000)
-                    if since_drive_ms<=2000:
-                        self._event('operator_stop_after_drive',action=action,since_drive_ms=since_drive_ms,
-                                    **link_snapshot(self.latest or {}))
-                    self.last_drive_at=None
-        finally:self.write_lock.release()
-
-    def write_stream(self,data,connection,expires_at=None):
+            if not self.running or not self.connected:raise OSError('gateway USB unavailable')
         if not isinstance(data,bytes) or not data.startswith(STREAM_PREFIX) or not data.endswith(b'\n') or b'\n' in data[:-1] or len(data)>1024:
             raise ValueError('one stream control line required')
         if any(byte<32 or byte>126 for byte in data[:-1]):raise ValueError('REPL bytes forbidden')
         try:c=expand_control(json.loads(data[len(STREAM_PREFIX):]))
         except (ValueError,TypeError,KeyError):raise ValueError('invalid stream command')
         deadline=min(expires_at if expires_at is not None else float('inf'),self.clock()+WRITE_WAIT_S)
-        if not self.write_lock.acquire(timeout=max(0,deadline-self.clock())):raise OSError('stream write busy')
+        def expired():
+            with self.lock:self.counts['write_timeouts']+=1;self._event('write_deadline')
+            raise OSError('stream write expired')
+        if not self.write_lock.acquire(timeout=max(0,deadline-self.clock())):expired()
         try:
-            if self.clock()>=deadline:raise OSError('stream write expired')
+            if self.clock()>=deadline:expired()
             with self.lock:
                 self._connection(connection)
                 if not self.running or not self.connected:raise OSError('gateway USB unavailable')
@@ -278,12 +232,8 @@ class Bridge:
                 request=self.last_request
                 if connection is not None and connection!=self.last_connection:return
             if request is not None:
-                if self.stream_mode:
-                    stop=dict(request,seq=request['seq']+1,throttle=0,enabled=False,fan=False,reset=False)
-                    data=usb_control(stop)
-                else:
-                    stop=dict(request,seq=request['seq']+1,action='disarm',payload={})
-                    data=encode_usb(stop)
+                stop=dict(request,seq=request['seq']+1,throttle=0,enabled=False,fan=False,reset=False)
+                data=usb_control(stop)
                 try:
                     if self.serial.write(data)==len(data):
                         with self.lock:self.last_request=stop
@@ -298,7 +248,6 @@ class Bridge:
             self._event('serial_error',operation=operation,error_type=type(error).__name__ if error is not None else 'unknown',errno=getattr(error,'errno',None))
             self.rows.clear();self.buffer=bytearray();self.discard=False
             self.latest=None;self.latest_at=None;self.last_request=None;self.last_connection=None
-            self.last_drive_at=None
             self.last_motion_output=None
             self.retry_delay=.5;self.retry_at=self.clock()+self.retry_delay
             if self.reconnect is None:self.running=False
@@ -449,7 +398,7 @@ def handler(bridge,token,port):
                 if not secrets.compare_digest(self.headers.get('X-Bridge-Token',''),token):return self.reply(403,dict(error='local bridge token required'))
                 return self.reply(200,bridge.status())
             if path=='/api/state':return self.reply(200,local_state(bridge,int(time.monotonic()*1000),time.time()))
-            names={'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),'/operator.js':('operator.js','text/javascript'),'/style.css':('style.css','text/css')}
+            names={'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),'/stream-controls.js':('stream-controls.js','text/javascript'),'/style.css':('style.css','text/css')}
             if path=='/bridge-client.js':return self.reply(200,(ROOT/'tools/bridge-client.js').read_bytes(),'text/javascript')
             if path=='/stream-controls.js':return self.reply(200,(ROOT/'cloud/stream-controls.js').read_bytes(),'text/javascript')
             if path not in names:return self.reply(404,dict(error='not found'))
@@ -460,8 +409,7 @@ def handler(bridge,token,port):
                 body=body.replace(b'data-mode="cloud"',b'data-mode="local"').replace(b'Cloud monitor',b'Local console')
                 body=body.replace(b'Adafruit IO monitoring',b'Live ESP-NOW monitoring')
                 body=body.replace(b'Connecting to cloud',b'Connecting to rover').replace(b'Connecting to Adafruit IO',b'Waiting for local telemetry')
-                body=body.replace(b'<script src="/operator.js"',b'<script src="/bridge-client.js" defer></script><script src="/operator.js"')
-                if bridge.stream_mode:body=body.replace(b'src="/operator.js"',b'src="/stream-controls.js"')
+                body=body.replace(b'<script src="/stream-controls.js"',b'<script src="/bridge-client.js" defer></script><script src="/stream-controls.js"')
             return self.reply(200,body,mime)
         def do_POST(self):
             expires_at=bridge.clock()+WRITE_WAIT_S
@@ -485,7 +433,7 @@ def handler(bridge,token,port):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('serial_port');parser.add_argument('--port',type=int,default=8765)
-    parser.add_argument('--control-stream',action='store_true',help='Use the continuous-control firmware and local UI')
+    parser.add_argument('--control-stream',action='store_true',help=argparse.SUPPRESS)
     parser.add_argument('--cloud-config',type=Path,help='Optional private cloud JSON; disable gateway cloud publisher before using')
     parser.add_argument('--link-log',type=Path,default=ROOT/'artifacts'/'espnow-link.jsonl',
                         help='Path for rotating gateway and rover link diagnostics')
@@ -502,7 +450,7 @@ def main():
         reconnect=identified_opener(info.serial_number,info.vid,info.pid,list_ports.comports,lambda path:open_usb_port(serial,path))
     logger,listener,log_file=rotating_log('espnow.link',args.link_log)
     input_logger,input_listener,input_file=rotating_log('espnow.input',args.link_log.with_name('espnow-input.jsonl'))
-    bridge=Bridge(port,reconnect,logger,input_logger,stream_mode=args.control_stream);token=secrets.token_urlsafe(24)
+    bridge=Bridge(port,reconnect,logger,input_logger);token=secrets.token_urlsafe(24)
     server=ThreadingHTTPServer(('127.0.0.1',args.port),handler(bridge,token,args.port))
     listener.start()
     input_listener.start()

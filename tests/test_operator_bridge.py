@@ -2,6 +2,7 @@ import json
 import unittest
 from tools.operator_bridge import Bridge,cloud_values
 from firmware.shared.usb import encode_usb
+from firmware.shared.stream import usb_control
 
 class Port:
     def __init__(self):self.writes=[]
@@ -50,15 +51,16 @@ class BridgeTests(unittest.TestCase):
         b=Bridge(Port())
         for line in (b'print(1)\n',b'\x03',b'@HZ1 []\n',b'@HZ1 {"action":"exec"}\n'):
             with self.assertRaises(ValueError):b.write(line)
-        request=dict(v=1,session='a'*16,seq=1,gateway_session='b'*16,action='stop',payload={})
-        b.write(encode_usb(request));self.assertEqual(len(b.serial.writes),1)
+        request=dict(v=1,session='a'*16,seq=1,throttle=0,steering=0,fan=False,enabled=False,stop=True,reset=False)
+        connection=b.open_connection()
+        b.write(usb_control(request),connection);self.assertEqual(len(b.serial.writes),1)
 
     def test_invalid_identifiers_sequences_and_terminal_delete_are_never_forwarded(self):
         b=Bridge(Port())
-        base=dict(v=1,session='a'*16,seq=1,gateway_session='b'*16,action='stop',payload={})
-        for patch in (dict(session='bad'),dict(seq=None),dict(seq=True),dict(v=True),dict(gateway_session='bad')):
-            with self.subTest(patch=patch),self.assertRaises(ValueError):b.write(encode_usb(dict(base,**patch)))
-        bad=b'@HZ1 '+json.dumps(dict(base,session='a'*15+'Z')).encode().replace(b'Z',b'\x7f')+b'\n'
+        base=dict(v=1,session='a'*16,seq=1,throttle=0,steering=0,fan=False,enabled=False,stop=True,reset=False)
+        for patch in (dict(session='bad'),dict(seq=None),dict(seq=True),dict(v=True),dict(steering=2)):
+            with self.subTest(patch=patch),self.assertRaises(ValueError):b.write(b'@RC1 '+json.dumps(dict(base,**patch)).encode()+b'\n')
+        bad=b'@RC1 '+json.dumps(dict(base,session='a'*15+'Z')).encode().replace(b'Z',b'\x7f')+b'\n'
         with self.assertRaises(ValueError):b.write(bad)
         self.assertEqual(b.serial.writes,[])
 

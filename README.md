@@ -27,8 +27,8 @@ console and does not depend on either service.
 
 ## Run the local console
 
-Start with a paired rover and gateway running their matching firmware, with
-`"network_mode": "control_stream_v1"` in both private configurations. See
+Start with a paired rover and gateway running their matching continuous-control
+firmware. See
 [continuous-control deployment](docs/control-stream.md) for setup and rollback.
 You need
 Python 3.9 or later, Node.js 22 (used in CI), and `pyserial` in your Python
@@ -41,7 +41,7 @@ From the repository root:
 npm ci
 npm run build:cloud
 python3 -m serial.tools.list_ports -v
-python3 tools/operator_bridge.py YOUR_GATEWAY_PORT --control-stream
+python3 tools/operator_bridge.py YOUR_GATEWAY_PORT
 ```
 
 Replace `YOUR_GATEWAY_PORT` with the external gateway's serial port. Identify the

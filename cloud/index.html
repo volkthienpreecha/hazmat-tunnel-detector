@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark"><title>Hazmat · Cloud monitor</title>
-  <link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/operator.js" defer></script>
+  <link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/stream-controls.js" defer></script>
 </head>
 <body>
 <header><a class="wordmark" href="/">Hazmat <span>/ Cloud monitor</span></a>
@@ -24,7 +24,7 @@
         <button type="button" class="usb-connect" id="usb-connect" disabled>Connect USB gateway</button>
       </div>
       <div id="usb-console" hidden>
-        <p class="usb-event" id="usb-result" role="status">Waiting for the gateway handshake.</p>
+        <p class="usb-event" id="usb-result" role="status">Waiting for gateway telemetry.</p>
         <div class="usb-controls">
           <section class="usb-control" aria-labelledby="usb-drive-title">
             <div class="section-heading"><h4 id="usb-drive-title">Manual drive</h4><p class="usb-note" id="usb-throttle-limit">Waiting for rover speed limit</p></div>
@@ -37,14 +37,14 @@
               <button type="button" class="drive right" data-direction="right" aria-label="Steer right" disabled>→</button>
               <button type="button" class="drive reverse" data-direction="reverse" aria-label="Drive backward" disabled>↓</button>
             </div>
-            <p class="drive-help" id="usb-drive-help">Click ↑/↓ for ½ second or ←/→ for 2 seconds. Hold keys to run; release to stop.</p>
+            <p class="drive-help" id="usb-drive-help">Hold W/S or ↑/↓ to drive. Hold A/D or ←/→ to adjust steering; release to keep the angle.</p>
           </section>
         </div>
         <div class="usb-fan">
           <div><h4>Ventilation <kbd id="usb-fan-shortcut" hidden>F</kbd></h4><p class="usb-note" id="usb-fan-status">Waiting for local fan telemetry.</p></div>
           <div class="usb-buttons">
-            <button type="button" id="usb-fan-on" disabled>Force fan on</button>
-            <button type="button" id="usb-fan-auto" disabled>Return fan to automatic</button>
+            <button type="button" id="usb-fan-on" disabled>Fan on</button>
+            <button type="button" id="usb-fan-auto" disabled>Fan off</button>
           </div>
         </div>
       </div>

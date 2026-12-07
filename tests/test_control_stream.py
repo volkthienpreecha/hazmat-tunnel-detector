@@ -1,7 +1,7 @@
 import copy
 import json
 import unittest
-from test_rover_gateway import rover_config
+from rover_fakes import rover_config
 
 
 class Hardware:
@@ -253,7 +253,7 @@ class StreamTests(unittest.TestCase):
         class Port:
             def __init__(self):self.writes=[]
             def write(self,data):self.writes.append(data);return len(data)
-        b=Bridge(Port(),stream_mode=True);connection=b.open_connection()
+        b=Bridge(Port());connection=b.open_connection()
         data=self.api().usb_control(command())
         b.write(data,connection)
         self.assertEqual(b.serial.writes,[data])

@@ -9,7 +9,7 @@ try {
  await page.route('http://stream.test/**',async route=>{
   const path=new URL(route.request().url()).pathname;
   if(path==='/'){
-   const html=(await readFile(new URL('cloud/index.html',root),'utf8')).replace('data-mode="cloud"','data-mode="local"').replace('/operator.js','/stream-controls.js').replace('<script src="/app.js" defer></script>','');
+   const html=(await readFile(new URL('cloud/index.html',root),'utf8')).replace('data-mode="cloud"','data-mode="local"').replace('<script src="/app.js" defer></script>','');
    return route.fulfill({contentType:'text/html',body:html});
   }
   if(path==='/stream-controls.js')return route.fulfill({contentType:'text/javascript',body:await readFile(new URL('cloud/stream-controls.js',root),'utf8')});

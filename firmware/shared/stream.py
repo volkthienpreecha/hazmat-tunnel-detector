@@ -179,10 +179,9 @@ class StreamPeer:
 class StreamRover:
     def __init__(self,c,hardware):
         if c.get('motion_mode')!='manual_rc':raise ValueError('control stream requires explicit manual_rc profile')
-        # Reuse only the existing sensor/hazard snapshot builder. Its legacy
-        # networking step and Motion.update/command lease checks are not used.
-        from .rover import RoverNode
-        self.telemetry=RoverNode(c,hardware,None)
+        # Sensor/hazard snapshots are independent of control authority.
+        from .rover import RoverTelemetry
+        self.telemetry=RoverTelemetry(c,hardware)
         self.hardware=hardware;self.sequence=Sequence();self.command=None;self.last_at=None;self.latched=False;self.expired=True
         self.limit=c.get('manual_throttle_limit',.2);self.steering=0
     def receive(self,c,now):

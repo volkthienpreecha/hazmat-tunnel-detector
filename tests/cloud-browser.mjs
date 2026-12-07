@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import {mkdir, readFile, readdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
-import {runSerialControlTests} from './serial-controls.mjs';
 import {runLocalStreamTests} from './local-stream.mjs';
 import {runLastReadingTests} from './last-readings.mjs';
 import {runTrendTests} from './trends.mjs';
 const assets = await readdir('dist').catch(()=>[]);
-assert.deepEqual(assets.sort(), ['app.js','index.html','operator.js','style.css'], 'hosted output includes only dashboard assets');
+assert.deepEqual(assets.sort(), ['app.js','index.html','stream-controls.js','style.css'], 'hosted output includes only dashboard assets');
 await mkdir('output/playwright',{recursive:true});
 const browser = await chromium.launch();
 try {
@@ -27,7 +26,7 @@ try {
         return route.fulfill({status,json:{mode:'cloud',feeds,checkedAt,freshnessMs:30000}});
       }
       const asset = path==='/'?'index.html':path.slice(1);
-      return route.fulfill({body:await readFile('dist/'+asset),contentType:{'index.html':'text/html','style.css':'text/css','app.js':'application/javascript','operator.js':'application/javascript'}[asset]});
+      return route.fulfill({body:await readFile('dist/'+asset),contentType:{'index.html':'text/html','style.css':'text/css','app.js':'application/javascript','stream-controls.js':'application/javascript'}[asset]});
     });
     await page.addInitScript(()=>Object.defineProperty(navigator,'serial',{value:undefined}));
     await page.goto('http://fixture.test/');
@@ -62,6 +61,5 @@ try {
   }
   await runLastReadingTests(browser);
   await runLocalStreamTests(browser);
-  await runSerialControlTests(browser);
   await runTrendTests(browser);
 } finally { await browser.close(); }

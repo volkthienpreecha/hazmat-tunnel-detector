@@ -1,12 +1,13 @@
 import threading
 import unittest
 from firmware.shared.usb import encode_usb
+from firmware.shared.stream import usb_control
 from tools.operator_bridge import Bridge
 
 
-def request(seq=1, action='heartbeat'):
-    return encode_usb(dict(v=1, session='a'*16, seq=seq, gateway_session='b'*16,
-                           action=action, payload={}))
+def request(seq=1):
+    return usb_control(dict(v=1,session='a'*16,seq=seq,throttle=0,steering=0,
+                            fan=False,enabled=False,stop=False,reset=False))
 
 
 class BridgeTransportTests(unittest.TestCase):

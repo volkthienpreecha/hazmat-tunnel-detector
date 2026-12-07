@@ -182,10 +182,10 @@ test('actual client and isolated HTTP bridge exchange frames then reject a close
     assert.equal(health.counts.serial_errors,0);assert.equal(Object.hasOwn(health,'token'),false);
     reader=port.readable.getReader();writer=port.writable.getWriter();
     const encoder=new TextEncoder(),decoder=new TextDecoder();let buffer='';const latencies=[];
-    const message=seq=>({v:1,session:'a'.repeat(16),gateway_session:'b'.repeat(16),seq,action:'heartbeat',payload:{}});
+    const message=seq=>([1,'a'.repeat(16),seq,0,0,0]);
     for(let seq=1;seq<=5;seq++) {
       const start=performance.now();
-      await writer.write(encoder.encode('@HZ1 '+JSON.stringify(message(seq))+'\n'));
+      await writer.write(encoder.encode('@RC1 '+JSON.stringify(message(seq))+'\n'));
       let response;
       while(!response) {
         if(!buffer.includes('\n')) {
@@ -196,22 +196,22 @@ test('actual client and isolated HTTP bridge exchange frames then reject a close
         while(buffer.includes('\n')) {
           const end=buffer.indexOf('\n');const line=buffer.slice(0,end);buffer=buffer.slice(end+1);
           const wire=JSON.parse(line.slice(5));
-          const item=Array.isArray(wire)?{request_seq:wire[4],accepted:wire[5]===1,stage:['queued','rover','rejected'][wire[6]]}:wire;
-          if(item.request_seq===seq)response=item;
+          const item=Array.isArray(wire)?{last_control_seq:wire[7],protocol:wire[1]}:wire;
+          if(item.last_control_seq===seq)response=item;
         }
       }
-      assert.equal(response.stage,'rover');assert.equal(response.accepted,true);
+      assert.equal(response.protocol,'s');assert.equal(response.last_control_seq,seq);
       latencies.push(performance.now()-start);
     }
     assert.ok(latencies.every(ms=>ms<300),'fixture exchanges must fit the unchanged 300ms browser operation deadline');
     await reader.cancel();reader.releaseLock();reader=undefined;
     await writer.abort();writer.releaseLock();writer=undefined;
     await port.close();
-    const late=await fetch(base+'/bridge/write',{method:'POST',headers:{'Content-Type':'application/json','X-Bridge-Token':setup.token,'X-Bridge-Connection':setup.connection},body:JSON.stringify({data:Buffer.from('@HZ1 '+JSON.stringify(message(99))+'\n').toString('base64')})});
+    const late=await fetch(base+'/bridge/write',{method:'POST',headers:{'Content-Type':'application/json','X-Bridge-Token':setup.token,'X-Bridge-Connection':setup.connection},body:JSON.stringify({data:Buffer.from('@RC1 '+JSON.stringify(message(99))+'\n').toString('base64')})});
     assert.equal(late.status,400,'closed browser connections cannot forward later requests');
     const forwarded=await(await fetch(base+'/fixture/writes')).json();
     assert.equal(forwarded.some(item=>item.seq===99),false);
-    assert.equal(forwarded.at(-1).action,'disarm');
+    assert.equal(forwarded.at(-1).enabled,false);assert.equal(forwarded.at(-1).throttle,0);assert.equal(forwarded.at(-1).fan,false);
     t.diagnostic('Fake-serial HTTP roundtrip range: '+Math.min(...latencies).toFixed(1)+'–'+Math.max(...latencies).toFixed(1)+'ms (not hardware latency).');
   } finally {
     if(reader){void reader.cancel().catch(()=>{});reader.releaseLock()}

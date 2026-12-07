@@ -1,5 +1,4 @@
-"""Encrypted fixed-peer ESP-NOW adapter and bounded idle-only Wi-Fi handling."""
-from .control import elapsed
+"""Encrypted fixed-channel ESP-NOW adapter."""
 
 
 def radio_options(c):
@@ -68,72 +67,3 @@ class EspNowTransport:
         if self.sta is not None:
             try:self.sta.active(False)
             except Exception:pass
-
-
-class RadioRecovery:
-    """Listen through brief loss before searching; stopping leases are separate."""
-    def __init__(self,transport):self.transport=transport;self.last=None;self.next_channel=1;self.reference=None
-    def step(self,now,peer,armed=False):
-        if peer.last_rx is not None:self.reference=peer.last_rx
-        elif self.reference is None:self.reference=now
-        if armed or elapsed(now,self.reference)<3000:return False
-        if self.last is not None and elapsed(now,self.last)<300:return False
-        peer.invalidate()
-        changed=self.transport.set_channel(self.next_channel)
-        self.next_channel=self.next_channel%11+1;self.last=now
-        return changed
-
-
-class LinkRecovery:
-    """Restart a lost link after3s; failed attempts back off to30s.
-
-    This never extends an operator/drive lease or treats a HELLO as live traffic.
-    The caller must discard control authority and choose new boot nonces.
-    """
-    def __init__(self):self.reference=None;self.delay=3000
-
-    def due(self,now,last_rx,scanning=False):
-        if scanning:
-            self.reference=now;return False
-        if last_rx is not None and elapsed(now,last_rx)<500:
-            self.reference=last_rx;self.delay=3000;return False
-        if self.reference is None:self.reference=now
-        if elapsed(now,self.reference)<self.delay:return False
-        self.reference=now;self.delay=min(self.delay*2,30000)
-        return True
-
-
-class OfflineRadio:
-    """Inert transport while a failed driver initialization waits for retry."""
-    def __init__(self,c):
-        self.options=radio_options(c);self.channel=self.options['channel'];self.sta=None
-    def send(self,data):return False
-    def recv(self):return None,None
-    def set_channel(self,channel):return False
-    def close(self):pass
-
-
-class IdleWifi:
-    """No association/reassociation scan while an operator is connected."""
-    def __init__(self,sta,cloud,fallback_channel):
-        self.sta,self.cloud,self.fallback=sta,cloud,fallback_channel
-        self.started=None;self.last_attempt=None;self.backoff=15000
-
-    def step(self,now,operator_online=False,rover_armed=False):
-        c=self.cloud
-        if not isinstance(c,dict) or c.get('enabled') is not True:return
-        if self.sta.isconnected():self.started=None;self.backoff=15000;return
-        if self.started is not None:
-            if operator_online or rover_armed or elapsed(now,self.started)>=8000:
-                self.sta.disconnect();self.sta.config(channel=self.fallback);self.started=None
-                self.backoff=min(self.backoff*2,120000)
-            return
-        if operator_online or rover_armed:return
-        if self.last_attempt is not None and elapsed(now,self.last_attempt)<self.backoff:return
-        for key in ('wifi_ssid','wifi_password'):
-            if not isinstance(c.get(key),str) or c[key] in ('','CHANGE-ME'):return
-        self.last_attempt=now;self.started=now
-        self.sta.config(reconnects=0);self.sta.connect(c['wifi_ssid'],c['wifi_password'])
-
-    @property
-    def scanning(self):return self.started is not None

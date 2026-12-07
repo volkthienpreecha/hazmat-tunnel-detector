@@ -29,7 +29,7 @@ export async function runLastReadingTests(browser,{assetRoot='dist'}={}) {
       let body=await readFile(`${assetRoot}/${asset}`);
       if(asset==='index.html')body=Buffer.from(body.toString().replace('data-mode="cloud"',`data-mode="${mode}"`));
       if(asset==='style.css'&&assetRoot==='cloud')body=Buffer.concat([await readFile('dashboard/style.css'),body]);
-      return route.fulfill({body,contentType:{'index.html':'text/html','app.js':'text/javascript','operator.js':'text/javascript','style.css':'text/css'}[asset]});
+      return route.fulfill({body,contentType:{'index.html':'text/html','app.js':'text/javascript','stream-controls.js':'text/javascript','style.css':'text/css'}[asset]});
     });
     try {
       await page.goto('http://fixture.test/');

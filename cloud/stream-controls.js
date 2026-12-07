@@ -26,7 +26,7 @@
     $('console').hidden=!connected;
     $('connect').disabled=!supported();
     text($('connect'),connected?'Disconnect USB gateway':'Connect USB gateway');
-    text($('status'),!connected?'Connect the USB gateway.':!verified?'Checking gateway firmware…':'Continuous USB controls · 20 Hz');
+    text($('status'),!supported()?'Use Chrome or Edge for USB controls.':!connected?'Connect the USB gateway.':!verified?'Checking gateway firmware…':'Continuous USB controls · 20 Hz');
     const age=performance.now()-lastStatusAt;
     text($('drive-reason'),stopped?'Emergency stop. Release controls, then click Resume controls.':
       !verified?'Waiting for control-stream firmware.':

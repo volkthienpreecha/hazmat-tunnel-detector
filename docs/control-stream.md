@@ -1,9 +1,11 @@
 # Continuous local controls
 
-The selectable `control_stream_v1` runtime replaces the local driving path.
-Both boards need matching packages. Select it with `network_mode` in their
-private config; retain the existing GPIO, motor, servo and pairing settings.
-The legacy runtime remains available when that setting is absent.
+The rover and external gateway use `control_stream_v1` as their only local
+control runtime. Both boards need matching packages; retain their existing
+GPIO, motor, servo and pairing settings. Earlier private configurations with
+`network_mode` remain valid, but that setting no longer selects a fallback.
+The retired permit/ACK implementation is available in Git history and the
+pre-upgrade device backups. Rolling back requires a matching host and board set.
 
 The browser sends the complete throttle, steering, fan and stop state every
 50 ms. The gateway immediately forwards the latest state, without synthesizing
@@ -43,18 +45,19 @@ Start the local app:
 
 ```sh
 npm run build:cloud
-python3 tools/operator_bridge.py /dev/cu.usbmodemYOUR_GATEWAY --port 8765 --control-stream
+python3 tools/operator_bridge.py /dev/cu.usbmodemYOUR_GATEWAY --port 8765
 ```
 
 Open
 http://127.0.0.1:8765/ and connect the USB gateway. The local page selects the
-new controller; the hosted cloud page retains its existing controller.
+continuous controller. The hosted page uses the same controller when a browser
+with native Web Serial connects directly to the USB gateway.
 
 Before switching, back up every file on BOTH boards and verify SHA-256 hashes.
 One cable is enough: gateway backup, rover backup/upload, gateway upload.
 Keep the ESP32's external VBUS feed disconnected while USB powers it unless
-power isolation is verified. Deploy only the selected networking modules and
-config selector, verify all hashes, and preserve the original filesystem for
+power isolation is verified. Deploy the matching shared modules together, verify all hashes, and preserve
+the original filesystem for
 rollback. A filesystem backup does not include the MicroPython interpreter image.
 
 Hardware acceptance: confirm live received-command sequence progresses; hold W,

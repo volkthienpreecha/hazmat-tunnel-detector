@@ -5,7 +5,7 @@ export async function runLocalStreamTests(browser) {
   await runSteadyRenderingTest(browser);
   const page=await browser.newPage();
   const base=Date.parse('2026-12-04T12:00:00Z');
-  const requests=[];const errors=[];let offset=0;let gas=176;let delay=false;let release;
+  const requests=[];const errors=[];let offset=0;let gas=176;let delay=false;let release;let delayStarted;
   const iso=ms=>new Date(base+ms).toISOString();
   const snapshot=()=>({mode:'local',checkedAt:iso(offset),freshnessMs:500,radio_connected:true,expiresAt:iso(offset+400),
     feeds:Object.fromEntries([['gas-level',gas],['temperature',21.4],['obstacle-distance',37.8],['hazard-status','unavailable'],['fan-status','NOT_INSTALLED']]
@@ -17,12 +17,12 @@ export async function runLocalStreamTests(browser) {
     const path=new URL(route.request().url()).pathname;
     if(path==='/api/state'){
       requests.push([path,route.request().method()]);const body=snapshot();
-      if(delay)await new Promise(resolve=>{release=resolve});
+      if(delay)await new Promise(resolve=>{release=resolve;delayStarted?.();});
       return route.fulfill({json:body});
     }
     const name=path==='/'?'index.html':path.slice(1);let body=await readFile('dist/'+name);
     if(path==='/')body=Buffer.from(body.toString().replace('data-mode="cloud"','data-mode="local"'));
-    return route.fulfill({body,contentType:{'index.html':'text/html','app.js':'text/javascript','operator.js':'text/javascript','style.css':'text/css'}[name]});
+    return route.fulfill({body,contentType:{'index.html':'text/html','app.js':'text/javascript','stream-controls.js':'text/javascript','style.css':'text/css'}[name]});
   });
   try{
     await page.goto('http://fixture.test/');
@@ -37,7 +37,8 @@ export async function runLocalStreamTests(browser) {
     offset=200;gas=208;await page.clock.runFor(60);
     await page.waitForFunction(()=>document.querySelector('#gas-level strong').textContent==='208');
     assert.equal(requests.length,2,'local data refreshes after200ms');
-    delay=true;offset=400;gas=240;await page.clock.runFor(200);
+    const delayed=new Promise(resolve=>{delayStarted=resolve});
+    delay=true;offset=400;gas=240;await page.clock.runFor(200);await delayed;
     assert.equal(typeof release,'function');
     await page.clock.runFor(600);
     assert.equal(requests.length,3,'a slow request cannot start overlapping polls');
@@ -70,7 +71,7 @@ async function runSteadyRenderingTest(browser) {
     const name=path==='/'?'index.html':path.slice(1);
     let body=await readFile('dist/'+name);
     if(path==='/')body=Buffer.from(body.toString().replace('data-mode="cloud"','data-mode="local"'));
-    return route.fulfill({body,contentType:{'index.html':'text/html','app.js':'text/javascript','operator.js':'text/javascript','style.css':'text/css'}[name]});
+    return route.fulfill({body,contentType:{'index.html':'text/html','app.js':'text/javascript','stream-controls.js':'text/javascript','style.css':'text/css'}[name]});
   });
   try {
     await page.goto('http://fixture.test/');

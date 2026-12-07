@@ -22,5 +22,6 @@
     "wifi_password": "CHANGE-ME",
     "username": "CHANGE-ME",
     "key": "CHANGE-ME"
-  }
+  },
+  "network_mode": "control_stream_v1"
 }

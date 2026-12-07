@@ -83,5 +83,7 @@
   "motor_right_pwm_limit": 0.2,
   "standby_hardwired_confirmed": false,
   "fan_powered": false,
-  "fan_test_confirmed": false
+  "fan_test_confirmed": false,
+  "network_mode": "control_stream_v1",
+  "motion_mode": "manual_rc"
 }
