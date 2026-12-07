@@ -6,7 +6,7 @@ import shutil
 
 TESTS = ('rover_test','signal_test','blink','motor_test','servo_test','fan_test','sensor_test','uart_test','wifi_test','temperature_test','ultrasonic_test','gas_test')
 SHARED = ('__init__','protocol','demo','control','boards','actuators','sensors','temperature','diagnostics','hardware',
-          'runtime','bench','wireless','radio','usb','rover','operator','remote_apps','stream','stream_apps','stream_sensors','http','display','wifi','apps')
+          'runtime','bench','wireless','radio','usb','rover','operator','remote_apps','stream','stream_apps','stream_sensors','stream_trace','http','display','wifi','apps')
 BOARDS = ('adafruit_feather_esp32s3_tft','adafruit_feather_esp32s3_reverse_tft')
 
 

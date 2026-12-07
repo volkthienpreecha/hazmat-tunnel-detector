@@ -11,7 +11,9 @@ from .usb import StdioUSB
 
 async def rover_main(c):
     import machine,time
+    from .stream_trace import record_boot,record_fault
     session=os.urandom(8)
+    record_boot(machine.reset_cause(),session.hex())
     hardware=None;radio=None;sampler=None
     try:
         hardware=RoverHardware(c);hardware.safe()
@@ -32,6 +34,10 @@ async def rover_main(c):
             if last_status is None or elapsed(now,last_status)>=200:
                 peer.send('status',rover.state(now));last_status=now
             watchdog.feed();await asyncio.sleep_ms(10)
+    except Exception as error:
+        if hardware is not None:hardware.safe()
+        record_fault(error,session.hex())
+        raise
     finally:
         if sampler is not None:sampler.cancel()
         if hardware is not None:hardware.safe()
