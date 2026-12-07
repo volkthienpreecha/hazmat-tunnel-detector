@@ -27,7 +27,10 @@ console and does not depend on either service.
 
 ## Run the local console
 
-Start with a paired rover and gateway running their matching firmware. You need
+Start with a paired rover and gateway running their matching firmware, with
+`"network_mode": "control_stream_v1"` in both private configurations. See
+[continuous-control deployment](docs/control-stream.md) for setup and rollback.
+You need
 Python 3.9 or later, Node.js 22 (used in CI), and `pyserial` in your Python
 environment. Install `pyserial` with `python3 -m pip install pyserial` inside an
 activated virtual environment.
@@ -38,7 +41,7 @@ From the repository root:
 npm ci
 npm run build:cloud
 python3 -m serial.tools.list_ports -v
-python3 tools/operator_bridge.py YOUR_GATEWAY_PORT
+python3 tools/operator_bridge.py YOUR_GATEWAY_PORT --control-stream
 ```
 
 Replace `YOUR_GATEWAY_PORT` with the external gateway's serial port. Identify the
@@ -61,8 +64,7 @@ These controls describe the configured `manual_rc` profile:
 | Hold D / → | Gradually adjust steering right |
 | Release A or D | Keep the selected steering angle |
 | C / Centre | Straighten the steering |
-| Click a steering arrow | Nudge steering by 5% of the centre-to-limit range |
-| Click forward or backward | Run a half-second action |
+| Hold a direction button | Drive or adjust steering as with the corresponding key |
 | Fan on / Fan off | Switch the fan manually |
 | F | Toggle the fan on or off |
 | Space / Escape / Emergency stop | Stop and latch the controls |
