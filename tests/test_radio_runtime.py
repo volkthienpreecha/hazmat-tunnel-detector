@@ -111,16 +111,42 @@ class RadioRuntimeTests(unittest.TestCase):
         w.step(16020,operator_online=True);self.assertFalse(w.scanning)
         w.step(99999,operator_online=True);self.assertEqual(sta.connects,1)
 
-    def test_rover_hops_only_disarmed_after_loss_and_invalidates_queue(self):
-        sta=WLAN()
+    def recovery(self,last_rx=None):
+        calls=[]
         class Transport:
-            def set_channel(self,c):sta.values['channel']=c;return True
+            def set_channel(self,c):calls.append(c);return True
         class Peer:
-            last_rx=0;invalidated=0
-            def invalidate(self):self.invalidated+=1
-        p=Peer();r=RadioRecovery(Transport())
-        self.assertFalse(r.step(500,p,armed=True));self.assertFalse(r.step(100,p))
-        self.assertTrue(r.step(500,p));self.assertEqual(p.invalidated,1)
-        self.assertFalse(r.step(600,p));self.assertTrue(r.step(800,p))
+            invalidated=0;pending='pending';last_rx=None
+            def invalidate(self):self.invalidated+=1;self.last_rx=None;self.pending=None
+        peer=Peer();peer.last_rx=last_rx
+        return RadioRecovery(Transport()),peer,calls
+
+    def test_brief_loss_keeps_the_working_channel_and_pending_frame(self):
+        recovery,peer,calls=self.recovery(0)
+        for now in (100,250,500,1500,2999):
+            self.assertFalse(recovery.step(now,peer))
+        self.assertEqual(calls,[]);self.assertEqual(peer.invalidated,0)
+        self.assertEqual(peer.last_rx,0);self.assertEqual(peer.pending,'pending')
+
+    def test_cold_start_listens_before_searching_then_bounds_search_rate(self):
+        recovery,peer,calls=self.recovery()
+        for now in (100,400,1600,3099):self.assertFalse(recovery.step(now,peer))
+        self.assertTrue(recovery.step(3100,peer));self.assertEqual(peer.invalidated,1)
+        self.assertEqual(calls,[1]);self.assertIsNone(peer.pending)
+        self.assertFalse(recovery.step(3399,peer));self.assertTrue(recovery.step(3400,peer))
+        self.assertEqual(calls,[1,2])
+
+    def test_fresh_receive_restarts_the_listening_window_and_armed_never_hops(self):
+        recovery,peer,calls=self.recovery(0)
+        self.assertFalse(recovery.step(4000,peer,armed=True));self.assertEqual(calls,[])
+        peer.last_rx=4100
+        for now in (4100,4500,7099):self.assertFalse(recovery.step(now,peer))
+        self.assertTrue(recovery.step(7100,peer));self.assertEqual(calls,[1])
+
+    def test_listening_window_respects_tick_wrap(self):
+        from firmware.shared.control import PERIOD
+        recovery,peer,calls=self.recovery(PERIOD-1000)
+        self.assertFalse(recovery.step(1999,peer))
+        self.assertTrue(recovery.step(2000,peer));self.assertEqual(calls,[1])
 
 if __name__=='__main__':unittest.main()

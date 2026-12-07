@@ -110,6 +110,28 @@ class Sensors:
     def safe(self):pass
 
 class NodeTests(unittest.TestCase):
+    def test_gateway_first_startup_completes_radio_handshake_without_usb_or_movement(self):
+        from firmware.shared.rover import RoverNode
+        from firmware.shared.operator import OperatorGateway
+        for feed_usb,drop_first in ((False,False),(True,False),(False,True),(True,True)):
+            with self.subTest(production_usb_poll=feed_usb,first_announcement_lost=drop_first):
+                a,b=Medium(b'\x02aaaaa'),Medium(b'\x02bbbbb');a.other=b;b.other=a
+                dropped=[];send=a.send
+                def deliver(packet):
+                    if drop_first and not dropped and decode_packet(packet,KEY,b'gateway1')['kind']=='hello':
+                        dropped.append(True);return True
+                    return send(packet)
+                a.send=deliver
+                hardware=Sensors();config=rover_config();config['motion_mode']='manual_rc'
+                rover=RoverNode(config,hardware,RadioPeer(a,b.mac,KEY,b'rover123'))
+                gateway=OperatorGateway(RadioPeer(b,a.mac,KEY,b'gateway1'),USBSession('b'*16,lambda:'c'*16))
+                for now in range(0,1000,10):
+                    if feed_usb:gateway.feed_usb(b'',now)
+                    gateway.step(now);rover.step(now)
+                self.assertTrue(gateway.state(990)['radio_connected'],'gateway-first boot must establish authenticated roundtrip telemetry')
+                self.assertIsNotNone(rover.peer.last_rx);self.assertIsNotNone(gateway.peer.last_rx)
+                self.assertTrue(all(not state['armed'] and state['throttle']==0 for state,fan in hardware.applied))
+
     def test_configured_manual_half_duty_keeps_obstacle_and_default_limits(self):
         for limit,expected in ((.5,.5),(.2,0)):
             r,g=self.setup_nodes(manual_throttle_limit=limit)
@@ -157,7 +179,8 @@ class NodeTests(unittest.TestCase):
                 dest.queue.clear()
                 node.step(1010)
                 frames=[decode_packet(packet,KEY,bytes.fromhex(peer.receiver.session)) for _,packet in dest.queue]
-                self.assertEqual([frame['kind'] for frame in frames],['stop',kind])
+                self.assertEqual([frame['kind'] for frame in frames],['stop','hello',kind],
+                                 'stop stays first; session announcement and due data both leave in the same tick')
 
     def test_live_usb_radio_arm_drive_obstacle_and_fan_cannot_suppress_auto(self):
         r,g=self.setup_nodes();self.command(1000,'hello');self.run_ticks(1000,1200)

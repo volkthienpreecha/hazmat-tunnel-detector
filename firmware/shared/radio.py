@@ -71,10 +71,12 @@ class EspNowTransport:
 
 
 class RadioRecovery:
-    def __init__(self,transport):self.transport=transport;self.last=None;self.next_channel=1
+    """Listen through brief loss before searching; stopping leases are separate."""
+    def __init__(self,transport):self.transport=transport;self.last=None;self.next_channel=1;self.reference=None
     def step(self,now,peer,armed=False):
-        if armed:return False
-        if peer.last_rx is not None and elapsed(now,peer.last_rx)<250:return False
+        if peer.last_rx is not None:self.reference=peer.last_rx
+        elif self.reference is None:self.reference=now
+        if armed or elapsed(now,self.reference)<3000:return False
         if self.last is not None and elapsed(now,self.last)<300:return False
         peer.invalidate()
         changed=self.transport.set_channel(self.next_channel)

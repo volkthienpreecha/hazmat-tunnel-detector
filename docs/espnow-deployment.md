@@ -396,6 +396,17 @@ failed transport, discard partial receive batches and queued commands, and keep
 sends inert until the existing recovery policy rebuilds it. Replay history is
 preserved until a new session is created; configuration errors still fail validation.
 
+The disarmed rover listens on its current channel for three seconds after the
+last authenticated data packet, or after startup, before beginning its bounded
+channel search. Short packet gaps do not move it away from the gateway. Search
+steps remain 300ms apart and never run while armed. Motor and operator deadlines
+remain shorter and expire independently of this recovery waiting period.
+
+Radio polling sends a due session announcement before ordinary telemetry can
+replace it in the outbound slot. This permits either board to start first.
+USB command batching still defers flushing until stop priority is resolved;
+reconnection never grants movement authority by itself.
+
 Recovery uses new boot nonces and clears queued commands, permits and operator
 ownership. Rover outputs are stopped before recovery; the new rover session starts
 disarmed. The dashboard handshakes automatically over the existing USB connection,

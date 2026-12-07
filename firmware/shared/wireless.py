@@ -232,5 +232,9 @@ class RadioPeer:
                 if changed:self.pending=None
                 if frame['kind']!='hello':self.last_rx=now
                 out.append((frame,changed))
-        if self.pending is None and (self.last_hello is None or elapsed(now,self.last_hello)>=500):self.send('hello',{})
+        if self.pending is None and (self.last_hello is None or elapsed(now,self.last_hello)>=500):
+            self.send('hello',{})
+            # Announce this session before the caller can replace HELLO with
+            # telemetry. USB batching passes flush=False to retain stop priority.
+            if flush:self._flush()
         return out
