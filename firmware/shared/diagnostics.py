@@ -56,15 +56,18 @@ class HazardSensors:
                     status[name]=dict(state='ok',age_ms=age)
                 else:
                     raw=value.get('gas_raw')
-                    if not number(raw,1,65534):raise ValueError('ADC rail or invalid gas sample')
+                    digital=value.get('gas_output')=='digital'
+                    if not number(raw,0 if digital else 1,65535 if digital else 65534):raise ValueError('ADC rail or invalid gas sample')
                     out.update(value)
                     uv=value.get('gas_uv');scale=self.c.get('gas_adc_scale')
                     if number(uv,0,3300000) and number(scale,.1,100):out['gas_sensor_uv']=uv*scale
                     warmup=self.c.get('gas_warmup_ms')
-                    state='uncalibrated' if not number(warmup,0,86400000) else 'warming' if elapsed(now,self.started)<warmup else 'ok'
+                    state=('digital_on' if value['gas_triggered'] else 'digital_off') if digital else 'uncalibrated' if not number(warmup,0,86400000) else 'warming' if elapsed(now,self.started)<warmup else 'ok'
                     status[name]=dict(state=state,age_ms=0)
             except Exception:
-                status[name]=dict(state='fault',age_ms=None)
+                digital=name=='gas' and self.c.get('gas_output')=='digital'
+                if digital:out.update(gas_output='digital',gas_triggered=None)
+                status[name]=dict(state='digital_fault' if digital else 'fault',age_ms=None)
         status['fan']=dict(state=('output_disabled' if self.c.get('hazard_mode')=='diagnostic' else 'commanded_only') if out['fan_installed'] else 'not_installed',age_ms=None)
         out['sensor_status']=status
         return out

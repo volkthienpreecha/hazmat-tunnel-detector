@@ -27,7 +27,15 @@ radio frames and local browser connection ownership reject normal old traffic.
 
 The rover sends independent telemetry every200ms. Sensor faults and hazard
 classification do not authorize manual RC driving. Environmental monitoring and
-existing thresholds remain active. The separate sampler defers readings near
+existing thresholds remain active. Forward throttle is suppressed only when a
+valid front-distance reading is below 5 cm and its total age is at most 500 ms.
+Reverse, steering and fan control remain available. Per the operator's selected
+policy, missing, invalid and stale readings do not inhibit forward throttle;
+held forward input resumes when the blocking condition no longer applies.
+This check runs on the rover, including immediately after a completed sensor
+sample, without waiting for another dashboard packet. A 5 cm trigger is not a
+verified stopping-distance guarantee and requires a physical check after upload.
+The separate sampler defers readings near
 the command-loss deadline; single-probe temperature acquisition uses fixed-length
 READ_ROM instead of a repeated bus search. The existing bounded RCWL measurement
 and gas ADC reads remain. The2s hardware watchdog and motor reversal delay remain.
@@ -35,8 +43,36 @@ This is a software deadline checked by the control loop, not a certified hard
 real-time cutoff; stopping under actual electrical load requires hardware testing.
 
 Hold W/S or up/down to drive; release to stop. Hold A/D or left/right to adjust
-steering gradually; release to retain the angle. C/Centre straightens without
-changing throttle. Hold arrow buttons for pointer controls. Fan on/off is manual.
+steering gradually; release to retain the angle. The dashboard adjusts steering
+at 0.75 command units per second, 50% faster than the original 0.5 rate, while
+retaining the existing endpoints. C/Centre returns to the operator-confirmed
+straight command +0.1504 without changing throttle. That dashboard trim was
+captured from the last enabled command and matching rover telemetry; it is not
+servo position feedback. Hold arrow buttons for pointer controls.
+
+The rover profile now selects `gas_output: "digital"`,
+`gas_dout_active_low: true` and `gas_dout_threshold_raw: 12500` for DOUT through
+the existing protective divider into GPIO5. This threshold separates the
+operator-reported clear level near 20,000 from the triggered level near 5,000.
+It is an input-voltage threshold, not gas-concentration calibration. Both
+polarity and threshold must be explicit; other modules require their own
+measurements. GPIO5 stays an ADC input so a divided HIGH below digital-input
+logic thresholds can still be interpreted correctly.
+
+A fresh triggered input requests the fan, independently of propulsion. Fan on
+forces on; Auto removes that manual override and follows DOUT. The 500 ms
+command-loss deadline, stale-input rejection, bench mode and emergency stop
+still turn automatic fan output off. DOUT raises an environmental warning;
+temperature can still raise danger. Its electrical HIGH is not classified as
+gas danger using the old analog ADC thresholds. The digital card and raw-level
+graph are threshold indicators, not quantitative gas measurements.
+
+The compact sensor-status vocabulary now includes digital on/off/fault.
+Deploy matching rover and gateway packages for this change, with verified
+backups and the existing private pairing and hardware settings preserved.
+Both boards were backed up, uploaded and hash-verified on December 7, 2026.
+Live ESP-NOW telemetry passed; physical automatic-fan and forward-stop checks
+remain pending operator confirmation.
 Space/Escape latches emergency stop; release keys, then click Resume controls to
 reset at zero throttle. Blur, USB disconnection and observed board restart clear
 input. Browser key repeat cannot restore a cleared key without a fresh press.

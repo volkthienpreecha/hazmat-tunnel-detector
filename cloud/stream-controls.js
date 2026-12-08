@@ -6,16 +6,18 @@
   const buttons=[...document.querySelectorAll('[data-direction]')];
   const keys=new Set();
   const directions={w:'forward',arrowup:'forward',s:'reverse',arrowdown:'reverse',a:'left',arrowleft:'left',d:'right',arrowright:'right'};
+  // Operator-verified straight command is +0.1504; encoding below inverts the UI coordinate.
+  const steeringCentre=-.1504;
   const session=()=>Array.from(crypto.getRandomValues(new Uint8Array(8)),v=>v.toString(16).padStart(2,'0')).join('');
   const text=(node,value)=>{if(node && node.textContent!==value)node.textContent=value;};
   let port,reader,writer,timer,reading,writing=false,writingTask,pending,buffer='',generation=0;
   let client,seq=0,verified=false,primed=false,gateway,rover,latest,lastStatusAt=0;
-  let steering=0,enabled=false,fan=false,stopped=false,resetting=false,resetSeq;
+  let steering=steeringCentre,enabled=false,fan=false,stopped=false,resetting=false,resetSeq;
   let pointer,clickUntil=0,lastTick=0,focused=document.hasFocus();
   const report=value=>text($('result'),value);
   const supported=()=>window.HazmatSerialBridge || navigator.serial;
   const held=direction=>[...keys].some(key=>directions[key]===direction);
-  function clearIntent(){keys.clear();pointer=undefined;clickUntil=0;steering=0;enabled=false;fan=false;}
+  function clearIntent(){keys.clear();pointer=undefined;clickUntil=0;steering=steeringCentre;enabled=false;fan=false;}
   function throttle(){
     const forward=held('forward') || pointer==='forward';
     const reverse=held('reverse') || pointer==='reverse';
@@ -23,6 +25,8 @@
   }
   function render(){
     const connected=Boolean(port),controls=connected && verified;
+    const offset=steering-steeringCentre;
+    const steeringPercent=Math.round(offset/(offset<0?1+steeringCentre:1-steeringCentre)*100);
     $('console').hidden=!connected;
     $('connect').disabled=!supported();
     text($('connect'),connected?'Disconnect USB gateway':'Connect USB gateway');
@@ -31,7 +35,7 @@
     text($('drive-reason'),stopped?'Emergency stop. Release controls, then click Resume controls.':
       !verified?'Waiting for control-stream firmware.':
       age>1000 || latest?.radio_connected===false?'Radio telemetry missing. Commands continue; rover stops after 500 ms without a new command.':
-      `Rover received command ${latest?.last_control_seq ?? '—'} · steering ${Math.round(steering*100)}%`);
+      `Rover received command ${latest?.last_control_seq ?? '—'} · steering ${steeringPercent}%`);
     for(const b of buttons){
       b.disabled=!controls || stopped;
       b.classList.toggle('active',held(b.dataset.direction) || pointer===b.dataset.direction);
@@ -43,8 +47,8 @@
     text($('throttle-limit'),`${Math.round((latest?.manual_throttle_limit ?? .5)*100)}% throttle cap`);
     text($('drive-help'),'Hold W/S or ↑/↓ to drive. Hold A/D or ←/→ to adjust steering; release to keep the angle. C or Centre straightens.');
     $('fan-on').disabled=!controls || stopped;$('fan-auto').disabled=!controls || stopped;
-    text($('fan-on'),'Fan on');text($('fan-auto'),'Fan off');
-    text($('fan-status'),`Requested ${fan?'ON':'OFF'} · last reported ${latest?.fan?'ON':'OFF'}`);
+    text($('fan-on'),'Fan on');text($('fan-auto'),latest?.gas_digital?'Auto':'Fan off');
+    text($('fan-status'),`${latest?.gas_digital?(fan?'Manual ON':'Automatic DOUT'):`Requested ${fan?'ON':'OFF'}`} · last reported ${latest?.fan?'ON':'OFF'}`);
     text($('fan-shortcut'),'F');$('fan-shortcut').hidden=false;
   }
   function frame(){
@@ -82,7 +86,7 @@
     if(clickUntil && now>=clickUntil){pointer=undefined;clickUntil=0;}
     if(!stopped && focused && !document.hidden){
       const axis=Number(held('right') || pointer==='right')-Number(held('left') || pointer==='left');
-      steering=Math.round(Math.max(-1,Math.min(1,steering+axis*.5*dt/1000))*10000)/10000;
+      steering=Math.round(Math.max(-1,Math.min(1,steering+axis*.75*dt/1000))*10000)/10000;
     }
     send();render();
   }
@@ -93,7 +97,8 @@
         channel:item[4],peer_age_ms:item[5],radio_connected:remote!==null && item[5]!==null && item[5]<1000,
         last_control_seq:item[7],command_age_ms:item[8],control_session:item[9],
         applied_throttle:m?.[2]??0,applied_steering:m?.[3]??0,latched:m?.[1]===1,
-        manual_throttle_limit:m?.[16]??.2,fan:remote?.[10]===1};
+        manual_throttle_limit:m?.[16]??.2,fan:remote?.[10]===1,
+        gas_digital:[9,10,11].includes(remote?.[11]?.[2])};
     }
     if(item?.type==='transport' && item.connected===false){
       gateway=rover=undefined;revoke('USB interrupted. Reconnecting with neutral controls.');return;
@@ -106,7 +111,7 @@
       revoke('Board restarted. Release and press the controls again.');
     }
     gateway=item.gateway_session;if(item.rover_session)rover=item.rover_session;
-    latest=item;lastStatusAt=performance.now();verified=true;
+    latest={...item,gas_digital:item.gas_digital??item.rover?.gas_output==='digital'};lastStatusAt=performance.now();verified=true;
     if(resetting && item.latched===false && item.control_session===client && item.last_control_seq>=resetSeq){
       resetting=false;resetSeq=undefined;stopped=false;
     }else if(item.latched===true && !resetting){stopped=true;clearIntent();}
@@ -154,7 +159,7 @@
       report('Connected. Checking control-stream firmware.');render();
     }catch(error){report('Could not connect USB gateway: '+error.message);render();}
   }
-  function centre(){if(!verified || stopped)return;steering=0;enabled=true;send();render();}
+  function centre(){if(!verified || stopped)return;steering=steeringCentre;enabled=true;send();render();}
   function stop(){clearIntent();stopped=true;resetting=false;resetSeq=undefined;send();render();}
   function pause(){focused=false;clearIntent();send();render();}
   window.addEventListener('keydown',event=>{

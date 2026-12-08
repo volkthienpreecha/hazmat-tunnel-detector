@@ -40,11 +40,11 @@ Center the servo at 1500µs with the linkage detached. Start with 1400–1600µs
 
 | Config key | GPIO on either variant | Connection |
 | --- | ---: | --- |
-| `gas_adc` | 5, ADC1 | MQ-2 AO through a verified protective divider |
+| `gas_adc` | 5, ADC1 | MQ-2 AO or DOUT through a protective divider, selected by `gas_output` |
 | `temp_onewire` | 6 | DS18B20 DQ with 4.7kΩ to 3.3V |
 | `fan` | 9 | IRLZ44N gate through 220Ω |
 
-**MQ-2.** The supplied diagram has AO -> **10kΩ** -> ADC junction -> **20kΩ** -> GND. Its nominal inverse scale is 1.5; at 5V AO it produces about 3.33V, which can exceed the useful ADC measurement range and leaves little voltage margin. This circuit needs measurement/protection verification before connecting GPIO5. If changed to 20kΩ top and 10kΩ bottom, nominal scale becomes 3 and 5V becomes about 1.67V. Record the circuit actually built; do not mix the two ratios. Physical templates record the drawing's resistor values but leave `gas_adc_scale` and thresholds null pending measurements. VCC is verified 5V, GND common, DOUT unused. ADC1 avoids the Wi-Fi/ADC2 conflict. [Espressif ADC guidance](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/adc/adc_oneshot.html)
+**MQ-2.** The supplied diagram has AO -> **10kΩ** -> ADC junction -> **20kΩ** -> GND. Its nominal inverse scale is 1.5; at 5V AO it produces about 3.33V, which can exceed the useful ADC measurement range and leaves little voltage margin. This circuit needs measurement/protection verification before connecting GPIO5. If changed to 20kΩ top and 10kΩ bottom, nominal scale becomes 3 and 5V becomes about 1.67V. Record the circuit actually built; do not mix the two ratios. Physical templates record the drawing's resistor values but leave `gas_adc_scale` and thresholds null pending measurements. VCC is verified 5V and GND is common. The original drawing used AO. The current rover has been rewired to DOUT through the same divider; the prepared digital mode uses a12,500-count active-low threshold from reported clear~20,000/triggered~5,000 readings. This is a threshold indication, not ppm calibration. ADC1 avoids the Wi-Fi/ADC2 conflict. [Espressif ADC guidance](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/adc/adc_oneshot.html)
 
 Condition the sensor according to its actual manufacturer/module instructions. Winsen specifies at least48h preheat under standard test conditions; the drawing's30–60s note is not equivalent to initial conditioning. Establish subsequent startup stabilization and raw warning/danger thresholds for the installed circuit. `gas_raw` and ADC voltage are not calibrated ppm. [Winsen MQ-2 specifications](https://www.winsen-sensor.com/product/mq-2.html)
 

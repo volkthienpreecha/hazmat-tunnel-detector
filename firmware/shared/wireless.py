@@ -4,7 +4,7 @@ from .control import number
 
 PHASES=('idle','manual','inspect','turnaround','ventilate','retreat','finished')
 HAZARDS=('fault','unavailable','warming','normal','warning','danger')
-STATES=('not_installed','ok','converting','fault','unpowered','warming','uncalibrated','output_disabled','commanded_only')
+STATES=('not_installed','ok','converting','fault','unpowered','warming','uncalibrated','output_disabled','commanded_only','digital_on','digital_off','digital_fault')
 REASONS=('fault','startup','armed','reset','emergency stop','peer timeout','gateway link lost','USB lease expired','obstacle',
          'hazard fault','hazard unavailable','sensors not ready','local sensor fault','command expired','disarmed',
          'inspection complete','entry time reached','retreat path not enabled','autonomous inspection','hazard detected',
@@ -83,9 +83,9 @@ def _status(s):
 
 
 def _state(s):
-    d=s.get('sensors',{})
+    d=s.get('sensors',{});digital=s.get('gas_output')=='digital'
     return [_code(HAZARDS,s.get('hazard')),_reading(s.get('temperature_c'),-55,125),
-            s.get('gas_raw') if type(s.get('gas_raw')) is int and 1<=s['gas_raw']<=65534 else None,
+            s.get('gas_raw') if type(s.get('gas_raw')) is int and (0 if digital else 1)<=s['gas_raw']<=(65535 if digital else 65534) else None,
             s.get('gas_uv') if type(s.get('gas_uv')) is int and 0<=s['gas_uv']<=3300000 else None,
             _reading(d.get('distance_cm'),2,450),d.get('distance_age_ms') if type(d.get('distance_age_ms')) is int and 0<=d['distance_age_ms']<=9999 else None,
             int(d.get('distance_valid') is True),int(s.get('fan_installed') is True),int(s.get('fan_requested') is True),
@@ -101,7 +101,11 @@ def _unstate(a):
         status[key]=dict(state=_enum(STATES,a[11][i*2]),age_ms=None if age is None else _integer(age,0,9999))
     d=dict(distance_cm=None if a[4] is None else _float(a[4],2,450),distance_valid=_flag(a[6]),
            distance_age_ms=None if a[5] is None else _integer(a[5],0,9999))
-    return dict(hazard=_enum(HAZARDS,a[0]),temperature_c=None if a[1] is None else _float(a[1],-55,125),
-                gas_raw=None if a[2] is None else _integer(a[2],1,65534),gas_uv=None if a[3] is None else _integer(a[3],0,3300000),
+    digital=status['gas']['state'].startswith('digital_')
+    state=dict(hazard=_enum(HAZARDS,a[0]),temperature_c=None if a[1] is None else _float(a[1],-55,125),
+                gas_raw=None if a[2] is None else _integer(a[2],0 if digital else 1,65535 if digital else 65534),gas_uv=None if a[3] is None else _integer(a[3],0,3300000),
                 fan_installed=_flag(a[7]),fan_requested=_flag(a[8]),fan_override=_flag(a[9]),fan=None if a[10] is None else _flag(a[10]),
                 sensor_status=status,sensors=d,motion=_unmotion(a[12]),permit=_integer(a[13],0,2147483646),probe=_integer(a[14],0,2147483646),bench=_flag(a[15]))
+
+    if digital:state.update(gas_output='digital',gas_triggered=True if status['gas']['state']=='digital_on' else False if status['gas']['state']=='digital_off' else None)
+    return state

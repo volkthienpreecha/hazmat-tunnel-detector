@@ -65,11 +65,12 @@ These controls describe the configured `manual_rc` profile:
 | Release A or D | Keep the selected steering angle |
 | C / Centre | Straighten the steering |
 | Hold a direction button | Drive or adjust steering as with the corresponding key |
-| Fan on / Fan off | Switch the fan manually |
-| F | Toggle the fan on or off |
+| Fan on / Auto | Force the fan on, or let the DOUT trigger control it |
+| F | Toggle between forced fan on and Auto |
 | Space / Escape / Emergency stop | Stop and latch the controls |
 
-Steering takes about two seconds from centre to either configured limit. W/S
+Steering adjustment is 50% faster than the original rate. C/Centre returns to
+the straight-ahead setting calibrated on this rover. W/S
 preserves the selected angle, so you can steer first and then drive through a
 turn. Holding both steering directions pauses adjustment. Use **Resume controls**
 to clear an emergency stop when ready to continue.
@@ -79,8 +80,15 @@ the supervised hardware test profile has used 50%. Servo travel comes from the
 board's configured pulse limits; the displayed percentage is not a measured
 wheel angle.
 
-In `manual_rc`, sensor alarms remain visible but do not block driving or switch
-the fan automatically. Guarded profiles apply their hazard and obstacle
+In `manual_rc`, environmental alarms remain visible without blocking driving.
+With the configured MQ-2 DOUT input, a fresh trigger automatically runs the fan
+while the control stream is connected. Fan on forces it on; Auto follows DOUT.
+Emergency stop and command expiry still switch the fan off. The forward-distance
+check is separate: a fresh,
+valid reading below 5 cm suppresses forward throttle, while reverse, steering
+and fan control remain available. Readings older than 500 ms, invalid readings
+and missing readings do not block forward movement. Held forward input resumes
+when the blocking condition no longer applies. Guarded profiles apply their hazard and obstacle
 interlocks. Both modes retain communication timeouts, emergency stopping and
 watchdog handling.
 
@@ -93,7 +101,12 @@ Temperature uses a fixed 15–25°C axis. The temperature graph flags danger abo
 the first 30 seconds' average plus 2°C for the current page session. Gas uses an adaptive axis spanning at least
 512 raw ADC counts, with its current range labelled below the plot. Thresholds
 outside that range are listed rather than forcing small changes into a flat line.
-MQ-2 values are raw 16-bit ADC readings, not ppm or identification of a gas.
+The current MQ-2 wiring uses DOUT through the existing divider into GPIO5.
+The operator observed about 20,000 ADC counts with the indicator off and 5,000
+with it on; the initial active-low threshold is 12,500. The card shows TRIGGERED
+or CLEAR, and the graph shows the actual divided input level. These are digital
+threshold indications, not ppm or identification of a gas. The analog gas
+thresholds below apply only when `gas_output` is `analog`.
 
 The rover example configuration uses these thresholds:
 

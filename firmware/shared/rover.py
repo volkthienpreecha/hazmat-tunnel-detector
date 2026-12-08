@@ -103,9 +103,10 @@ class RoverTelemetry:
         self.hazard=Hazard(0 if self.bench else warmup,warning,danger,temp_warning,temp_danger)
         self.local={};self.last_sample=None
         self.fan_override=False
+        self.fan_auto=False
 
     def _fan(self):
-        if self.fan_test or self.manual_rc:return self.fan_override
+        if self.fan_test or self.manual_rc:return self.fan_override or self.fan_auto
         return None if self.bench else self.hazard.fan or self.fan_override
 
     def _snapshot(self):
@@ -122,8 +123,10 @@ class RoverTelemetry:
             statuses[key]=dict(value)
             if type(value.get('age_ms')) is int and age is not None:statuses[key]['age_ms']=value['age_ms']+age
         if self.fan_test:statuses['fan']=dict(state='commanded_only',age_ms=None)
-        return dict(hazard=self.hazard.level,temperature_c=local.get('temperature_c'),gas_raw=local.get('gas_raw'),
-                    gas_uv=local.get('gas_uv'),fan_installed=self.c.get('fan_installed',False),fan_requested=False if self.fan_test or self.manual_rc else self.hazard.fan,
+        state=dict(hazard=self.hazard.level,temperature_c=local.get('temperature_c'),gas_raw=local.get('gas_raw'),
+                    gas_uv=local.get('gas_uv'),fan_installed=self.c.get('fan_installed',False),fan_requested=self.fan_auto if self.fan_test or self.manual_rc else self.hazard.fan,
                     fan_override=self.fan_override,fan=self._fan(),
                     sensor_status=statuses,sensors=dict(distance_cm=local.get('distance_cm') if valid else None,distance_valid=valid,distance_age_ms=distance_age),
                     motion=self._snapshot(),permit=0,probe=0,bench=self.bench)
+        if local.get('gas_output')=='digital':state.update(gas_output='digital',gas_triggered=local.get('gas_triggered'))
+        return state

@@ -39,8 +39,18 @@ class SensorReader:
 
     def read(self, name):
         if name == 'gas':
+            mode=self.c.get('gas_output','analog')
+            if mode not in ('analog','digital'):raise ValueError('select gas output mode')
+            if mode=='digital':
+                low=self.c.get('gas_dout_active_low');threshold=self.c.get('gas_dout_threshold_raw')
+                if type(low) is not bool or type(threshold) is not int or not 1<=threshold<=65534:
+                    raise ValueError('confirm DOUT polarity and divided ADC threshold')
             adc = self.adc('gas_adc')
-            return dict(gas_raw=adc.read_u16(), gas_uv=adc.read_uv() if hasattr(adc, 'read_uv') else None)
+            value=dict(gas_raw=adc.read_u16(), gas_uv=adc.read_uv() if hasattr(adc, 'read_uv') else None)
+            if mode=='digital':
+                if type(value['gas_raw']) is not int or not 0<=value['gas_raw']<=65535:raise ValueError('invalid DOUT ADC reading')
+                value.update(gas_output='digital',gas_triggered=value['gas_raw']<threshold if low else value['gas_raw']>=threshold)
+            return value
         if name == 'temperature':
             if self.c.get('temperature_model') == 'DS18B20':
                 if self.temperature is None:

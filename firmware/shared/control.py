@@ -168,22 +168,29 @@ class Hazard:
         self.warmup_ms=warmup_ms;self.gw=gas_warning;self.gd=gas_danger;self.tw=temp_warning;self.td=temp_danger
         self.level='warming';self.fan=True;self.samples=[];self.clear_at=None;self.started=None;self.gas=None;self.temp=None
         self.alarm='normal'
-    def update(self,now,gas,temp):
+    def update(self,now,gas,temp,gas_triggered=None):
         if self.started is None:self.started=now
         self.gas=gas;self.temp=temp
         # Rail values indicate saturation/short/open possibilities. Floating
         # disconnected analog inputs can still look plausible; bench bias/checks required.
-        if not number(gas,1,65534) or not number(temp,-40,125):
+        digital=type(gas_triggered) is bool
+        if (not digital and not number(gas,1,65534)) or not number(temp,-40,125):
             self.level='fault';self.fan=True;self.clear_at=None;self.samples=[];return
         if elapsed(now,self.started)<self.warmup_ms:self.level='warming';self.fan=True;return
-        self.samples.append(gas)
-        if len(self.samples)>5:self.samples.pop(0)
-        avg=sum(self.samples)/len(self.samples)
-        target='danger' if gas>=self.gd or temp>=self.td else ('warning' if avg>=self.gw or temp>=self.tw else 'normal')
+        if digital:
+            self.samples=[]
+            target='danger' if temp>=self.td else 'warning' if gas_triggered or temp>=self.tw else 'normal'
+            clear=not gas_triggered and temp<self.tw-2
+        else:
+            self.samples.append(gas)
+            if len(self.samples)>5:self.samples.pop(0)
+            avg=sum(self.samples)/len(self.samples)
+            target='danger' if gas>=self.gd or temp>=self.td else ('warning' if avg>=self.gw or temp>=self.tw else 'normal')
+            clear=avg<self.gw*.9 and temp<self.tw-2
         if target=='danger' or (target=='warning' and self.alarm!='danger'):
             self.alarm=target;self.clear_at=None
         elif self.alarm in ('danger','warning'):
-            if avg<self.gw*.9 and temp<self.tw-2:
+            if clear:
                 if self.clear_at is None:self.clear_at=now
                 if elapsed(now,self.clear_at)>=3000:self.alarm='normal'
             else:self.clear_at=None

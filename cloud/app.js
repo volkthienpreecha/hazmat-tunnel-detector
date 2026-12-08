@@ -49,7 +49,9 @@ function render() {
     }
     const checkingSensors=card.id==='hazard-status'&&last?.value==='fault'&&
       hazardSensors.every(sensor=>readingNow-(sensor.last?.when??view.faultSince)<sensorStaleMs);
-    const display = checkingSensors ? 'Checking sensors' : last
+    const digitalGas=card.id==='gas-level'&&['digital_on','digital_off'].includes(last?.quality);
+    if(card.id==='gas-level')setText(card.querySelector('small'),digitalGas?'Digital threshold':'Raw ADC');
+    const display = digitalGas ? last.quality==='digital_on'?'TRIGGERED':'CLEAR' : checkingSensors ? 'Checking sensors' : last
       ? values[last.value] ?? (local && typeof last.value==='number' ? decimals.format(last.value) : last.value)
       : '—';
     setText(value,display);
@@ -61,7 +63,7 @@ function render() {
     if(card.dataset.severity!==severity)card.dataset.severity=severity;
     const label = last ? `${current?'Live':'Last reading'} · ${Math.floor(ageMs/1000)}s ago${stale?' · stale':''}`
       : unavailable ? 'Connection unavailable' : labels[status] || 'Waiting for samples';
-    const quality = card.id==='hazard-status' && last?.gasQuality==='uncalibrated' ? ' · Gas uncalibrated'
+    const quality = digitalGas ? ' · DOUT threshold only' : card.id==='hazard-status' && last?.gasQuality==='uncalibrated' ? ' · Gas uncalibrated'
       : last?.quality === 'uncalibrated' ? ' · uncalibrated' : '';
     setText(sample,label+quality);
     return status;
@@ -180,7 +182,7 @@ function drawTrend(chart) {
   });
   const outside=[];
   chart.thresholds.forEach(({line,label,value,level})=>{
-    if(value===null)return;
+    if(value===null){setAttr(line,'visibility','hidden');setAttr(label,'visibility','hidden');return;}
     const name=level==='warning'?'Warning':'Danger';
     setAttr(line,'data-threshold',value);
     setText(label,`${name} ${decimals.format(value)}`);
@@ -243,6 +245,15 @@ function finishGasWindow(chart) {
 function renderTrends(estimatedNow,live) {
   for(const chart of trends){
     const feed=snapshot?.feeds[chart.root.dataset.feed];
+    if(chart.gasWindow!==undefined && feed?.quality){
+      const digital=feed.quality.startsWith('digital_');
+      if(chart.digital!==digital){
+        chart.digital=digital;chart.points=[];chart.gasWindow=null;chart.lastGasEnd=undefined;
+        chart.lastTime=-Infinity;chart.broken=true;chart.dirty=true;chart.selected=null;
+        for(const threshold of chart.thresholds)threshold.value=digital?null:Number(chart.root.dataset[threshold.level]);
+        setText(chart.root.querySelector('.trend-quality'),digital?'DOUT input level · 250 ms averages · not gas concentration':'250 ms averages · MQ2 uncalibrated');
+      }
+    }
     const when=Date.parse(feed?.sampledAt);
     const expiry=local?Math.min(Date.parse(snapshot?.expiresAt),Date.parse(feed?.expiresAt)):when+(snapshot?.freshnessMs||0);
     const fresh=!unavailable&&feed?.status==='fresh'&&Number.isFinite(when)&&typeof feed.value==='number'&&Number.isFinite(feed.value)

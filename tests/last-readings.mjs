@@ -107,6 +107,14 @@ export async function runLastReadingTests(browser,{assetRoot='dist'}={}) {
       assert.equal(await read('temperature'),'24.5','valid last sample is shown even when the page first opens during an outage');
       assert.match(await sample('temperature'),/Last reading · 32s ago · stale/);
       assert.equal(await page.locator('#temperature-trend svg').getAttribute('data-count'),'0','initial stale sample is display-only');
+      now=40200;feeds['gas-level']=fresh(5000,now,'digital_on');await refresh();
+      assert.equal(await read('gas-level'),'TRIGGERED','DOUT shows its threshold state, not a gas concentration');
+      assert.match(await page.locator('#gas-trend .trend-quality').innerText(),/DOUT.*input level/i);
+      assert.equal(await page.locator('#gas-trend .trend-warning').getAttribute('visibility'),'hidden');
+      now=40400;feeds['gas-level']=fresh(20000,now,'digital_off');await refresh();
+      assert.equal(await read('gas-level'),'CLEAR');
+      now=40600;feeds['gas-level']=fresh(0,now,'digital_on');await refresh();
+      assert.equal(await read('gas-level'),'TRIGGERED','zero volts is valid for digital LOW');
       assert.ok(requests.every(([path,method])=>path==='/api/state'&&method==='GET'),'reading retention sends no control requests');
       assert.deepEqual(errors,[]);
     } finally {await page.close();}

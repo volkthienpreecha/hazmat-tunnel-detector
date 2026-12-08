@@ -85,5 +85,8 @@
   "fan_powered": false,
   "fan_test_confirmed": false,
   "network_mode": "control_stream_v1",
-  "motion_mode": "manual_rc"
+  "motion_mode": "manual_rc",
+  "gas_output": "digital",
+  "gas_dout_active_low": true,
+  "gas_dout_threshold_raw": 12500
 }

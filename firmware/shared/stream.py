@@ -179,7 +179,7 @@ class StreamPeer:
 class StreamRover:
     def __init__(self,c,hardware):
         if c.get('motion_mode')!='manual_rc':raise ValueError('control stream requires explicit manual_rc profile')
-        # Sensor/hazard snapshots are independent of control authority.
+        # Samples are independent of command delivery; only fresh close range blocks forward.
         from .rover import RoverTelemetry
         self.telemetry=RoverTelemetry(c,hardware)
         self.hardware=hardware;self.sequence=Sequence();self.command=None;self.last_at=None;self.latched=False;self.expired=True
@@ -203,8 +203,18 @@ class StreamRover:
         m.armed=enabled;m.latched=self.latched;m.throttle=max(-self.limit,min(self.limit,c.get('throttle',0))) if enabled else 0
         m.steering=self.steering;m.phase='manual' if enabled else 'idle'
         m.reason='emergency stop' if self.latched else 'hardware disabled' if self.hardware.bench else 'command expired' if not fresh else 'armed' if enabled else 'disarmed'
+        if m.throttle>0:
+            local=self.telemetry.local;distance=local.get('distance_cm');age=local.get('distance_age_ms')
+            sampled=self.telemetry.last_sample
+            age=age+elapsed(now,sampled) if type(age) is int and age>=0 and sampled is not None else None
+            if local.get('distance_valid') is True and number(distance,2,450) and distance<5 and number(age,0,500):
+                m.throttle=0;m.reason='obstacle'
         self.telemetry.fan_override=bool(fresh and not self.latched and not self.hardware.bench and c.get('fan',False))
-        self.hardware.apply(self.telemetry._snapshot(),self.telemetry.fan_override)
+        local=self.telemetry.local;gas=local.get('sensor_status',{}).get('gas',{});age=gas.get('age_ms')
+        age=age+elapsed(now,self.telemetry.last_sample) if type(age) is int and age>=0 and self.telemetry.last_sample is not None else None
+        self.telemetry.fan_auto=bool(fresh and not self.latched and not self.hardware.bench and local.get('gas_output')=='digital'
+                                     and local.get('gas_triggered') is True and gas.get('state')=='digital_on' and number(age,0,499))
+        self.hardware.apply(self.telemetry._snapshot(),self.telemetry._fan())
     def sample(self,now,clock=None):
         self.step(now)
         # RCWL's two bounded50ms echo phases plus bounded single-ROM temperature
@@ -214,7 +224,9 @@ class StreamRover:
         except Exception:self.telemetry.local={}
         if clock is not None:now=clock()
         self.telemetry.last_sample=now
-        self.telemetry.hazard.update(now,self.telemetry.local.get('gas_raw'),self.telemetry.local.get('temperature_c'))
+        self.telemetry.hazard.update(now,self.telemetry.local.get('gas_raw'),self.telemetry.local.get('temperature_c'),
+                                    gas_triggered=self.telemetry.local.get('gas_triggered'))
+        self.step(now)
         return True
     def state(self,now):
         state=self.telemetry.state(now)
